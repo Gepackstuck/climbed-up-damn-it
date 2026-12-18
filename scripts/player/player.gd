@@ -16,10 +16,12 @@ var tied := false
 var carrying := false
 var state := "idle"
 signal landed(speed: float)
+signal launched
 
 
 func respawn(at):
 	position = at
+	$Rig.reset()
 	facing = 0
 	previous = 0
 	state = "idle"
@@ -55,7 +57,11 @@ func step(dt, input):
 	if grip.count():
 		grip.stamina = maxf(0, grip.stamina - force.length() * dt * 0.003)
 		force *= 0.15
-	velocity += force * dt
+	# Reaction from displaced joint masses couples the articulated body back to the hull.
+	var reaction = $Rig.body.feedback
+	if is_on_floor():
+		reaction.y = minf(0, reaction.y)
+	velocity += (force + reaction * (0.7 if grip.count() or tumble > 0 else 0.22)) * dt
 	force = Vector3.ZERO
 	var impact = -velocity.y
 	var airborne = not is_on_floor()

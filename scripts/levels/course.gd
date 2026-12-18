@@ -5,7 +5,8 @@ const STEEL = "334e61"
 const PAINT = "f56b30"
 const EDGE = "fff1cf"
 const TEAL = "148a88"
-const SPAWNS = [Vector3(0, 0.06, 4), Vector3(0, 4.06, -9), Vector3(0, 4.06, -22)]
+var ascent = preload("res://scripts/levels/ascent.gd").new()
+var spawns = [Vector3(0, 0.06, 4), Vector3(0, 4.06, -9), Vector3(0, 4.06, -22)]
 var props = []
 var homes = []
 var swing: AnimatableBody3D
@@ -54,6 +55,7 @@ func station(pos, index):
 
 func sign_at(pos, value, size):
 	var label = Label3D.new()
+	label.visibility_range_end = 45
 	label.text = value
 	label.font_size = 96
 	label.pixel_size = size / 96
@@ -122,13 +124,22 @@ func _ready():
 		G.box(self, Vector3(x, 1, -26.7), Vector3(0.45, 18, 0.45), STEEL)
 	deck(Vector3(0, 4, -30.8), 6, 3.4)
 	deck(Vector3(0, 6, -35.5), 7, 6, 4, TEAL)
-	for x in [-2.6, 2.6]:
-		flag(Vector3(x, 6, -34))
-	sign_at(Vector3(0, 7.6, -36), "SUMMIT", 0.74)
+	ascent.build(self)
+	limit_visibility(self)
 	arrow(Vector3(0, 4, -31.65))
 
 
+func limit_visibility(parent):
+	for child in parent.get_children():
+		if child is MeshInstance3D:
+			child.visibility_range_end = (
+				115 if child.get_aabb().size.length() > 6 or child.scale.length() > 9 else 62
+			)
+		limit_visibility(child)
+
+
 func advance(dt):
+	ascent.advance(clock + dt)
 	clock += dt
 	swing.position = Vector3(sin(clock * 1.42) * 1.48, 3.825, -26.7)
 
@@ -164,6 +175,8 @@ func scenery():
 		var a = i * 2.4
 		var r = rng.randf_range(42, 112)
 		var base = Vector3(cos(a) * r, -33, sin(a) * r - 14)
+		if absf(base.x) < 29 and base.z < -25:
+			base.x = 36 if base.x > 0 else -36
 		var h = rng.randf_range(26, 65)
 		var w = rng.randf_range(10, 26)
 		G.tube(

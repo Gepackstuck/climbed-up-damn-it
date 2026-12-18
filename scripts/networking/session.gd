@@ -96,7 +96,7 @@ func consume(dt):
 	return result
 
 
-func publish(players, course, link, checkpoint, won):
+func publish(players, course, link, checkpoint, won, elapsed):
 	var states = []
 	for p in players:
 		states.append(
@@ -112,13 +112,19 @@ func publish(players, course, link, checkpoint, won):
 				p.tied or p.held != null,
 				p.held != null,
 				p.previous,
-				p.aim
+				p.aim,
+				p.grip.on_bar,
+				p.grip.axis,
+				p.grip.effort,
+				p.grip.pump
 			]
 		)
 	var props = []
 	for obj in course.props:
 		props.append(obj.transform)
-	snapshot.rpc_id(guest, [ack, states, props, course.clock, link.tension, checkpoint, won])
+	snapshot.rpc_id(
+		guest, [ack, states, props, course.clock, link.tension, checkpoint, won, elapsed]
+	)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)

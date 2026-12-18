@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 const C = preload("res://scripts/player/controls.gd")
+const NAMES = preload("res://scripts/levels/ascent.gd").NAMES
 const WHITE = "fff5df"
 const NAVY = "10293b"
 const ORANGE = "ff793c"
@@ -43,6 +44,10 @@ var listen = ""
 var listening_pad = false
 var config = ConfigFile.new()
 var info
+var section_title
+var metrics
+var beat
+var stage = OptionButton.new()
 var hint
 var grip
 var hands
@@ -106,7 +111,9 @@ func _ready():
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var stats = card(hud, Vector2(24, 22), 258)
-	info = label(stats, "", 17)
+	section_title = label(stats, "", 19)
+	info = label(stats, "", 15)
+	metrics = label(stats, "", 14, "c8dfe8")
 	grip = ProgressBar.new()
 	grip.custom_minimum_size.y = 8
 	grip.show_percentage = false
@@ -114,6 +121,13 @@ func _ready():
 	grip.add_theme_stylebox_override("fill", style(MINT, 4))
 	stats.add_child(grip)
 	hands = label(stats, "", 15, MINT)
+	beat = label(hud, "", 18, NAVY)
+	beat.add_theme_stylebox_override("normal", style("ffd35c", 8, 10))
+	beat.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	beat.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	beat.offset_top = -147
+	beat.offset_bottom = -105
+	beat.hide()
 	hint = label(hud, "", 18)
 	hint.add_theme_stylebox_override("normal", style("10293be8", 12, 13))
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -158,6 +172,17 @@ func _ready():
 	row.add_child(address)
 	join = button(row, " Подключиться ", connect_ip)
 	address.text_submitted.connect(func(_value): connect_ip())
+	var training = HBoxContainer.new()
+	buttons.add_child(training)
+	for i in NAMES.size():
+		stage.add_item("%02d  %s" % [i, NAMES[i]])
+	stage.selected = 3
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.fit_to_longest_item = false
+	stage.clip_text = true
+	stage.add_theme_font_size_override("font_size", 16)
+	training.add_child(stage)
+	button(training, " Тренировка ", func(): selected.emit("training", ""))
 	button(buttons, "Управление и графика", open_settings)
 	button(buttons, "Выйти из игры", func(): get_tree().quit())
 	build_settings()
@@ -185,7 +210,11 @@ func show_menu(active, message = ""):
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	resume.visible = active
 	primary.text = "Начать заново одному" if active else "Играть одному"
-	status.text = message if message else "Заберитесь на вершину в одиночку или в связке с другом."
+	status.text = (
+		message
+		if message
+		else "Пройдите маршрут или выберите участок для тренировки без сохранения."
+	)
 	(resume if active else primary).grab_focus()
 
 
@@ -361,16 +390,20 @@ func notify(value, duration = 2.3):
 	toast.reset_size()
 
 
-func update(p, checkpoint, mode, linked, won, dt):
+func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 	timer -= dt
 	toast.visible = timer > 0
+	section_title.text = "%02d   %s" % [checkpoint, NAMES[checkpoint]]
+	var status_text = "СВЯЗКА" if linked else ("ХОСТ" if mode == "host" else "СОЛО")
+	if practice:
+		status_text = "ТРЕНИРОВКА"
 	info.text = (
-		"%02d / 02    •    %d м    •    %s"
-		% [
-			checkpoint,
-			maxi(0, roundi(p.position.y)),
-			"СВЯЗКА" if linked else ("ХОСТ" if mode == "host" else "СОЛО")
-		]
+		"%02d:%02d    /    %d м    /    %s"
+		% [int(elapsed / 60), int(elapsed) % 60, roundi(p.position.y), status_text]
+	)
+	metrics.text = (
+		"%.1f м/с    •    Махи %d    •    Сальто %d"
+		% [p.velocity.length(), p.motion.launches, p.motion.flips]
 	)
 	grip.value = p.grip.stamina * 100
 	hands.text = (
@@ -383,17 +416,62 @@ func update(p, checkpoint, mode, linked, won, dt):
 		"%s   Бег     /     %s   Прыжок     /     %s   Сальто     /     %s   Ящик"
 		% [direction, keys.jump, keys.tuck, keys.use]
 	)
-	if (p.position.z < 0 and p.position.z > -5) or p.position.z < -29 or p.grip.count():
+	if checkpoint > 0:
+		match checkpoint:
+			1:
+				msg = "Прыгайте с разбега или пройдите по боковой балке"
+			2:
+				msg = "Перепрыгните на подвесной мост и перехватывайтесь на стене"
+			3, 6, 10, 14, 17:
+				msg = "Прыгните к жёлтой перекладине с зажатыми %s и %s" % [keys.lh, keys.rh]
+			4, 11, 16:
+				msg = "Прыгайте по опорам   /   %s в полёте — сальто" % keys.tuck
+			7, 15:
+				msg = "Удерживайте %s для точного шага по балке" % keys.walk
+			8:
+				msg = "Голубой лёд скользкий. Не задерживайтесь на одной руке"
+			9, 13:
+				msg = "Ловите момент, когда платформы сближаются"
+			12:
+				msg = "Стена 8 м   /   Справа есть промежуточный уступ"
+			_:
+				msg = (
+					"Взгляд вверх + %s и %s   /   Подтянитесь и перенесите нижнюю руку"
+					% [keys.lh, keys.rh]
+				)
+	if (p.position.z < 0 and p.position.z > -5) or p.grip.count():
 		msg = (
-			"Смотрите вверх + %s и %s   /   Взгляд вниз или %s — подтянуться   /   %s — толчок"
-			% [keys.lh, keys.rh, keys.pull, keys.push]
+			"Взгляд вверх + %s и %s   /   Держите %s и перехватывайтесь по одной руке"
+			% [keys.lh, keys.rh, keys.pull]
 		)
-	elif p.position.z < -5:
+	beat.visible = (
+		p.grip.on_bar and p.velocity.z < -3.1 and p.velocity.y > -1.9 and p.grip.axis.y < -0.63
+	)
+	if beat.visible:
+		beat.text = "%s   /   РЫВОК" % keys.jump
+		beat.reset_size()
+	if p.grip.on_bar:
 		msg = (
-			"Прыгайте с разбега   •   Узкие балки ведут в обход разрывов"
-			if checkpoint < 2
-			else "Прыгайте на оранжевую платформу и с неё к последней стене"
+			"Раскачка вперёд-назад   /   %s на махе — рывок   /   %s в воздухе — сальто"
+			% [keys.jump, keys.tuck]
 		)
+	elif p.grip.count() and p.grip.effort < 0.35:
+		msg = "Опустите взгляд или держите %s, чтобы подтянуть корпус" % keys.pull
+	elif p.grip.count() == 2 and p.grip.effort > 0.74 and p.velocity.y < 0.7:
+		var hand = keys.lh if p.grip.points[0].y <= p.grip.points[1].y else keys.rh
+		msg = (
+			"Держите %s   /   Отпустите и снова зажмите %s, чтобы перехватиться выше"
+			% [keys.pull, hand]
+		)
+	elif p.grip.count() == 1:
+		msg = (
+			"Зажмите %s, чтобы зацепиться свободной рукой"
+			% [keys.lh if p.grip.points[0] == null else keys.rh]
+		)
+	elif p.motion.flight > 0 or (p.state == "air" and absf(p.roll) > 0.26):
+		msg = "%s   Сальто   /   Отпустите до приземления, чтобы выпрямиться" % keys.tuck
+	if p.grip.stamina < 0.24 and p.grip.count() and not p.grip.on_bar:
+		msg = "Хват слабеет   /   Повисните на двух руках без подтягивания"
 	if linked and not p.grip.count():
 		msg += "     /     %s + %s   Спасти" % [keys.use, keys.pull]
 	if p.held or p.carrying:

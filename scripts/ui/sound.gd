@@ -6,6 +6,7 @@ var enabled = true
 func _ready():
 	for item in [
 		["jump", 360, 740, 0.12],
+		["launch", 165, 820, 0.23],
 		["grip", 210, 100, 0.07],
 		["land", 118, 38, 0.17],
 		["flag", 660, 1320, 0.32],

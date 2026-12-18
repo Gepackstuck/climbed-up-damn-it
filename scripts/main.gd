@@ -14,9 +14,13 @@ var mode = ""
 var local = 0
 var link
 var checkpoint = 0
+var practice = false
+var elapsed := 0.0
 var won = false
 var yaw := 0.0
 var pitch := -0.26
+var view_pitch := -0.26
+var view_distance := 4.42
 var target := []
 var correction := Vector3.ZERO
 var host_info = ""
@@ -62,12 +66,13 @@ func add_player():
 	p.get_node("Rig").build("ff652b" if players.is_empty() else "16c9b0")
 	players.append(p)
 	p.grip.grabbed.connect(func(_i): audio.play("grip"))
+	p.launched.connect(func(): audio.play("launch"))
 	p.landed.connect(
 		func(speed):
 			if speed > 3:
 				audio.play("land")
 	)
-	p.respawn(course.SPAWNS[checkpoint] + Vector3.RIGHT * (players.size() - 1) * 1.12)
+	p.respawn(course.spawns[checkpoint] + Vector3.RIGHT * (players.size() - 1) * 1.12)
 
 
 func add_partner():
@@ -116,6 +121,10 @@ func select(kind, address):
 		return
 	if continuing:
 		kind = "solo"
+	practice = kind == "training"
+	if practice:
+		kind = "solo"
+	elapsed = 0.0
 	session.stop()
 	remove_partner()
 	mode = kind
@@ -126,10 +135,12 @@ func select(kind, address):
 	ui.timer = 0
 	items.release(players[0])
 	checkpoint = (
-		clampi(save_data.get_value(kind, "flag", 0), 0, 2)
+		clampi(save_data.get_value(kind, "flag", 0), 0, course.spawns.size() - 1)
 		if continuing or (kind == "host" and not test_mode)
 		else 0
 	)
+	if practice:
+		checkpoint = ui.stage.selected
 	won = false
 	for i in course.props.size():
 		var obj = course.props[i]
@@ -141,7 +152,7 @@ func select(kind, address):
 		mode = ""
 		ui.show_menu(false, "Не удалось открыть соединение • UDP 28480")
 		return
-	players[0].respawn(course.SPAWNS[checkpoint])
+	players[0].respawn(course.spawns[checkpoint])
 	yaw = 0
 	pitch = -0.26
 	ui.resume.text = "Продолжить"
@@ -169,7 +180,7 @@ func select(kind, address):
 
 
 func persist():
-	if test_mode or mode == "client":
+	if test_mode or mode == "client" or practice:
 		return
 	save_data.set_value(mode, "flag", 0 if won else checkpoint)
 	save_data.set_value(mode, "summit", won)
@@ -205,16 +216,21 @@ func _process(dt):
 	var look = Input.get_vector("look_l", "look_r", "look_u", "look_d")
 	yaw = wrapf(yaw - look.x * dt * 2.7, -PI, PI)
 	pitch = clampf(pitch - look.y * dt * 2.1, -1.23, 0.96)
-	var pivot = p.position + Vector3.UP * 1.35
-	var offset = Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3.BACK * 4.85
+	var pivot = p.position + Vector3.UP * 1.23
+	var viewing_pitch = clampf(pitch, -0.65, 0.27) if p.grip.count() else pitch
+	view_pitch = lerpf(view_pitch, viewing_pitch, 1 - exp(-dt * 23))
+	var airborne = p.grip.on_bar or p.motion.flight > 0
+	camera.fov = lerpf(camera.fov, 76.0 if airborne else 69.0, 1 - exp(-dt * 6))
+	view_distance = lerpf(view_distance, 5.25 if airborne else 4.42, 1 - exp(-dt * 7))
+	var offset = Basis.from_euler(Vector3(view_pitch, yaw, 0)) * Vector3.BACK * view_distance
 	var hit = get_world_3d().direct_space_state.intersect_ray(
 		PhysicsRayQueryParameters3D.create(pivot, pivot + offset, 1)
 	)
 	if hit:
 		offset = offset.normalized() * maxf(0.16, pivot.distance_to(hit.position) - 0.2)
 	camera.position = pivot + offset
-	camera.rotation = Vector3(pitch, yaw, 0)
-	ui.update(p, checkpoint, mode, link != null, won, dt)
+	camera.rotation = Vector3(view_pitch, yaw, 0)
+	ui.update(p, checkpoint, mode, link != null, won, dt, elapsed, practice)
 
 
 func receive(frame):
@@ -247,6 +263,7 @@ func receive(frame):
 	checkpoint = frame[5]
 	won = frame[6]
 	link.tension = frame[4]
+	elapsed = frame[7]
 
 
 func predict(dt, input):
@@ -263,6 +280,10 @@ func predict(dt, input):
 	other.tied = state[8]
 	other.previous = state[10]
 	other.aim = state[11]
+	other.grip.on_bar = state[12]
+	other.grip.axis = state[13]
+	other.grip.effort = state[14]
+	other.grip.pump = state[15]
 	course.clock = lerpf(course.clock, target[3], 0.12)
 	for i in course.props.size():
 		var obj = course.props[i]
@@ -287,26 +308,29 @@ func simulate(dt, input):
 		if grounded and p.velocity.y > 5:
 			audio.play("jump")
 		items.update(p, course)
-		if p.position.y < -6 or p.pressed & C.RESET:
+		if p.position.y < course.spawns[checkpoint].y - 10 or p.pressed & C.RESET:
 			items.release(p)
-			var at = course.SPAWNS[checkpoint] + Vector3.RIGHT * i
+			var at = course.spawns[checkpoint] + Vector3.RIGHT * i
 			if link and at.distance_to(players[1 - i].position) > p.cfg.limit:
 				var buddy = players[1 - i]
 				if buddy.is_on_floor():
 					at = buddy.position + Vector3.RIGHT * (2 * i - 1)
 				else:
 					items.release(buddy)
-					buddy.respawn(course.SPAWNS[checkpoint] + Vector3.RIGHT * (1 - i))
+					buddy.respawn(course.spawns[checkpoint] + Vector3.RIGHT * (1 - i))
+			var counters = [p.motion.flips, p.motion.launches]
 			p.respawn(at)
+			p.motion.flips = counters[0]
+			p.motion.launches = counters[1]
 			if i == local:
 				yaw = 0
 				pitch = -0.26
 		if p.is_on_floor() and p.position.y >= 3.9:
-			for j in range(checkpoint + 1, course.SPAWNS.size()):
-				if p.position.distance_to(course.SPAWNS[j]) < 2.48:
+			for j in range(checkpoint + 1, course.spawns.size()):
+				if p.position.distance_to(course.spawns[j]) < 3.35:
 					checkpoint = j
 					persist()
-					ui.notify("Контрольная точка %02d" % j)
+					ui.notify("%02d   /   %s" % [j, course.ascent.NAMES[j]])
 					audio.play("flag")
 	for i in course.props.size():
 		var box = course.props[i]
@@ -317,14 +341,14 @@ func simulate(dt, input):
 	if (
 		not won
 		and players.all(
-			func(p): return p.position.z < -33.5 and p.position.y > 5.9 and p.is_on_floor()
+			func(p): return p.position.distance_to(course.spawns.back()) < 3.45 and p.is_on_floor()
 		)
 	):
 		won = true
 		audio.play("win")
 		persist()
 	if link and tick % 3 == 0:
-		session.publish(players, course, link, checkpoint, won)
+		session.publish(players, course, link, checkpoint, won, elapsed)
 
 
 func _physics_process(dt):
@@ -336,6 +360,8 @@ func _physics_process(dt):
 		if session.age > 10:
 			disconnected("Таймаут • проверьте IP и UDP 28480")
 		return
+	if not won:
+		elapsed += dt
 	course.advance(dt)
 	var input = (
 		C.read(yaw, pitch)

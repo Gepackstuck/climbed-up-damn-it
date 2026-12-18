@@ -4,9 +4,11 @@ extends SceneTree
 var game
 var role = ""
 var frames = 0
-var jumps = [-11.3, -16.98, -22.63, -28.18]
+var pilot = preload("res://tests/pilot.gd").new()
 var peak = 0.0
 var route = false
+var swing_test = false
+var launched = false
 var reported = false
 
 
@@ -18,12 +20,16 @@ func start():
 	var args = OS.get_cmdline_user_args()
 	role = args[0]
 	route = args.has("route")
+	swing_test = args.has("swing")
 	game = preload("res://scenes/levels/movement_test.tscn").instantiate()
 	root.add_child(game)
 	game.test_mode = true
 	game.audio.enabled = false
 	game.steering = drive
 	game.select(role, "127.0.0.1")
+	if swing_test and role == "host":
+		game.checkpoint = 6
+		game.players[0].respawn(game.course.spawns[6])
 
 
 func drive():
@@ -33,40 +39,62 @@ func drive():
 	peak = maxf(peak, game.link.tension)
 	if frames % 120 == 0:
 		print(role, " ", game.players[0].position, " ", game.players[1].position, " peak=", peak)
+	if swing_test:
+		var actor = game.players[game.local]
+		var distance = game.course.spawns[6].z - actor.position.z
+		if game.players.all(cleared_bar):
+			if not reported:
+				print(role, " landed after swing")
+			reported = true
+			if role == "client" and frames > 250:
+				quit()
+			return game.NEUTRAL
+		if actor.grip.on_bar:
+			if actor.velocity.z < -3.6 and actor.velocity.y > 0.15 and actor.grip.axis.y < -0.79:
+				launched = true
+				return [Vector3.FORWARD, 0, 7, 0.5]
+			return [Vector3.FORWARD if actor.velocity.z < 0 else Vector3.BACK, 0, 6, 0.5]
+		if launched:
+			if actor.is_on_floor():
+				return game.NEUTRAL
+			return [Vector3.FORWARD if distance < 11 else Vector3.BACK, 0, 0, 0]
+		return [Vector3.FORWARD, 0, 7 if distance > 2.5 and actor.is_on_floor() else 6, 0.55]
 	if route:
 		var p = game.players[game.local]
-		var z = p.position.z
-		if game.won:
+		if game.checkpoint >= 3 and game.players.all(reached_third_flag):
 			if not reported:
-				print(role, " SUMMIT")
+				print(role, " checkpoint 03")
 			reported = true
 			if role == "client":
 				quit()
 			return game.NEUTRAL
-		if z < -34.4:
+		if p.position.z < -35.0:
 			return game.NEUTRAL
-		var bits = 6 if (z < -2 and z > -5) or z < -30 else 0
-		if not jumps.is_empty() and z <= jumps[0]:
-			bits |= 1
-			jumps.pop_front()
-		var pitch = 0.56 if p.grip.count() == 0 and p.grip.mantle <= 0 else -0.85
-		return [Vector3.FORWARD, 0, bits, pitch]
+		return pilot.opening(p)
 	if role == "host":
 		return game.NEUTRAL
-	if frames >= 265 and peak > 0.1 and game.players[1].position.y > 3.9:
+	if frames >= 305 and peak > 0.1 and game.players[1].position.y > 3.9:
 		print("CLIENT climb and link OK")
 		quit()
-	return [Vector3.FORWARD, 0, 14]
+	return pilot.climb(game.players[1])
 
 
 func _physics_process(_dt):
 	if not game:
 		return false
 	if role == "host" and frames > 0 and not game.link:
-		var success = game.won if route else peak > 0.1 and frames >= 240
+		var success = reported if (route or swing_test) else peak > 0.1 and frames >= 240
 		print("HOST disconnect ", success)
 		quit(0 if success else 1)
-	elif game.tick > 820:
+	elif game.tick > 1140:
 		printerr("Network test timed out")
 		quit(1)
 	return false
+
+
+func reached_third_flag(q):
+	return q.position.z < -34.0 and q.position.y > 5.9 and q.state in ["idle", "run"]
+
+
+func cleared_bar(q):
+	return game.course.spawns[6].z - q.position.z > 10 and q.state in ["idle", "run"]
