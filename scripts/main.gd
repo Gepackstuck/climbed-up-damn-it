@@ -7,6 +7,8 @@ const NEUTRAL = [Vector3.ZERO, 0.0, 0]
 @onready var camera = $Camera
 var ui = preload("res://scripts/ui/interface.gd").new()
 var audio = preload("res://scripts/ui/sound.gd").new()
+var prints = []
+var print_slot = 0
 var dust = CPUParticles3D.new()
 var diagnostics = Label.new()
 var overlay = preload("res://scripts/ui/performance_overlay.gd").new()
@@ -17,6 +19,9 @@ var mode = ""
 var local = 0
 var link
 var checkpoint = 0
+const District = preload("res://scripts/levels/district.gd")
+var FIRST = preload("res://scripts/ui/interface.gd").NAMES.size()-District.NAMES.size()
+var tools_ui = preload("res://scripts/ui/explore.gd").new()
 var practice = false
 var elapsed := 0.0
 var won = false
@@ -49,6 +54,10 @@ func _ready():
 	boom.shape.radius = 0.17
 	boom.collision_mask = 1
 	add_child(audio)
+	for i in 26:
+		var mark = preload("res://scripts/geo.gd").box(self,Vector3.ZERO,Vector3(0.135,0.008,0.28),"587586")
+		mark.hide()
+		prints.append(mark)
 	dust.emitting = false
 	dust.one_shot = true
 	dust.local_coords = false
@@ -70,6 +79,8 @@ func _ready():
 	)
 	add_child(session)
 	add_child(ui)
+	add_child(tools_ui)
+	tools_ui.setup(self)
 	ui.hud.add_child(overlay)
 	ui.hud.add_child(diagnostics)
 	diagnostics.position = Vector2(22, 160)
@@ -108,10 +119,23 @@ func add_player():
 	p.get_node("Rig").build("ff652b" if players.is_empty() else "16c9b0")
 	players.append(p)
 	p.grip.grabbed.connect(func(_i): audio.play("grip"))
-	p.stumbled.connect(func(): audio.play("scuff"))
+	p.stumbled.connect(func():
+		audio.play("scuff")
+		if p.motion.surface=="metal":
+			dust.global_position = p.position+Vector3.UP*0.23
+			dust.color = Color("ffc14c")
+			dust.restart()
+			dust.emitting = true
+	)
 	p.footstep.connect(func():
 		if players[local] == p:
 			audio.step(p.motion.surface, p.velocity.length())
+			if p.motion.surface in ["snow","wet","gravel","ice"]:
+				var foot = prints[print_slot]
+				foot.position = p.position+Vector3.UP*0.012+Vector3.RIGHT.rotated(Vector3.UP,p.facing)*(0.12 if print_slot%2 else -0.12)
+				foot.rotation.y = p.facing
+				foot.show()
+				print_slot = (print_slot+1)%prints.size()
 			if p.motion.surface in ["snow", "gravel", "wet"]:
 				dust.global_position = p.position + Vector3.UP * 0.08
 				dust.color = Color("ecf6ff") if p.motion.surface == "snow" else (Color("96c9dd") if p.motion.surface == "wet" else Color("ad886a"))
@@ -176,11 +200,15 @@ func select(kind, address):
 		return
 	if continuing:
 		kind = "solo"
+	tools_ui.reset(self)
+	for foot in prints:
+		foot.hide()
+	var free = kind in ["free","free_host"]
 	var campus = kind in ["campus", "campus_host"]
 	var parkour = kind == "parkour"
-	practice = kind == "training" or parkour or campus
+	practice = kind == "training" or parkour or campus or free
 	if practice:
-		kind = "host" if kind == "campus_host" else "solo"
+		kind = "host" if kind in ["campus_host","free_host"] else "solo"
 	elapsed = 0.0
 	session.stop()
 	remove_partner()
@@ -191,12 +219,20 @@ func select(kind, address):
 	players[0].grip.clear()
 	ui.timer = 0
 	items.release(players[0])
+	if course.district.built:
+		while course.props.size()>course.district.dynamic_start:
+			course.props.pop_back().queue_free()
+			course.homes.pop_back()
 	checkpoint = (
 		clampi(save_data.get_value(kind, "flag", 0), 0, course.spawns.size() - 1)
 		if continuing or (kind == "host" and not test_mode)
 		else 0
 	)
-	if campus:
+	if free:
+		checkpoint = ui.stage.get_selected_id()
+		if checkpoint >= FIRST:
+			course.district.build(course)
+	elif campus:
 		checkpoint = course.spawns.size()
 	elif parkour:
 		checkpoint = course.parkour_stage
@@ -205,7 +241,7 @@ func select(kind, address):
 	won = false
 	for i in course.props.size():
 		var obj = course.props[i]
-		obj.freeze = kind == "client"
+		obj.freeze = kind == "client" or (course.district.built and i >= course.district.base_props and checkpoint < FIRST)
 		obj.transform = course.homes[i]
 		obj.linear_velocity = Vector3.ZERO
 		obj.angular_velocity = Vector3.ZERO
@@ -250,13 +286,15 @@ func persist():
 
 
 func _unhandled_input(e):
+	if tools_ui.handle(self,e):
+		return
 	if e is InputEventKey and e.pressed and e.keycode == KEY_F3:
 		overlay.visible = not overlay.visible
 		return
 	if e is InputEventKey and e.pressed and not e.echo and ui.hud.visible:
 		if e.keycode == KEY_F4:
 			diagnostics.visible = not diagnostics.visible
-		if checkpoint >= course.spawns.size() and mode != "client" and e.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+		if checkpoint < FIRST and checkpoint >= course.spawns.size() and mode != "client" and e.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
 			var change = 1 if e.keycode == KEY_BRACKETRIGHT else -1
 			var first = course.spawns.size()
 			checkpoint = first + posmod(checkpoint - first + change, course.campus.starts.size())
@@ -283,7 +321,7 @@ func _unhandled_input(e):
 					)
 				)
 		return
-	if ui.hud.visible and e is InputEventMouseMotion:
+	if ui.hud.visible and not tools_ui.panel.visible and e is InputEventMouseMotion:
 		yaw = wrapf(yaw - e.relative.x * 0.003, -PI, PI)
 		pitch = clampf(pitch - e.relative.y * 0.003, -1.23, 0.96)
 
@@ -292,6 +330,8 @@ func _process(dt):
 	if not ui.hud.visible:
 		return
 	var p = players[local]
+	if tools_ui.view(self,p,dt):
+		return
 	audio.effort(dt, p)
 	var fx = ui.config.get_value("options", "motion", true)
 	if diagnostics.visible:
@@ -299,6 +339,9 @@ func _process(dt):
 			p.vault.kind if p.vault.active else p.state, p.motion.surface, p.velocity.length(),
 			p.balance.supports, p.balance.mass_offset.snapped(Vector3.ONE * 0.01), p.motion.drive.snapped(Vector3.ONE * 0.1),
 			p.grip.loads[0]*p.cfg.body_mass, p.grip.loads[1]*p.cfg.body_mass, link.tension*100 if link else 0]
+	if diagnostics.visible:
+		diagnostics.text += "\nПальцы / предплечья / плечи  Л %s  П %s" % [
+			(p.grip.fatigue[0]*100).round(),(p.grip.fatigue[1]*100).round()]
 	var look = Input.get_vector("look_l", "look_r", "look_u", "look_d")
 	yaw = wrapf(yaw - look.x * dt * 2.7, -PI, PI)
 	pitch = clampf(pitch - look.y * dt * 2.1, -1.23, 0.96)
@@ -341,7 +384,13 @@ func _process(dt):
 
 func receive(frame):
 	var first = target.is_empty()
-	course.break_times.assign(frame[8])
+	if frame[5] >= FIRST and not course.district.built:
+		course.district.build(course)
+		for j in range(course.district.base_props,course.props.size()):
+			course.props[j].freeze = true
+	practice = frame[5] >= course.parkour_stage
+	for j in mini(course.break_times.size(),frame[8].size()):
+		course.break_times[j] = frame[8][j]
 	target = frame
 	var mine = frame[1][1]
 	var p = players[1]
@@ -395,15 +444,21 @@ func predict(dt, input):
 	other.motion.roll_time = state[17]
 	other.vault.restore(state[18])
 	other.buttons = state[19]
+	other.motion.bank = state[20]
+	other.motion.twist = state[21]
+	other.motion.handstand = state[22]
+	other.motion.cart_side = state[23]
 	other.tumble = state[7]
 	course.clock = lerpf(course.clock, target[3], 0.12)
-	for i in course.props.size():
-		var obj = course.props[i]
-		obj.transform = obj.transform.interpolate_with(target[2][i], 0.38)
+	for i in session.prop_frames:
+		if i<course.props.size():
+			var obj = course.props[i]
+			obj.transform = obj.transform.interpolate_with(session.prop_frames[i][1],0.38)
 	var p = players[1]
 	p.force = p.position.direction_to(other.position) * link.tension * p.cfg.max_force
 	p.position += correction * 0.28
 	correction *= 0.72
+	p.swimming = course.district.in_water(p.position)
 	p.step(dt, input)
 	session.send_input(input, p.position)
 
@@ -416,16 +471,19 @@ func simulate(dt, input):
 	for i in players.size():
 		var p = players[i]
 		var grounded = p.is_on_floor()
+		p.swimming = course.district.in_water(p.position)
 		p.step(dt, inputs[i])
 		course.load_support(p)
 		if grounded and p.velocity.y > 5:
 			audio.play("jump")
 		items.update(p, course)
-		if p.position.y < course.spawn_at(checkpoint).y - 10 or p.pressed & C.RESET:
+		if p.position.y < (-9 if checkpoint >= FIRST else course.spawn_at(checkpoint).y - 10) or p.pressed & C.RESET:
 			items.release(p)
 			if checkpoint >= course.spawns.size():
 				elapsed = 0
 			var at = course.spawn_at(checkpoint) + Vector3.RIGHT * i
+			if tools_ui.marker != null and checkpoint >= FIRST:
+				at = tools_ui.marker + Vector3.RIGHT*i
 			if link and at.distance_to(players[1 - i].position) > p.cfg.limit:
 				var buddy = players[1 - i]
 				if buddy.is_on_floor():
@@ -440,7 +498,10 @@ func simulate(dt, input):
 			if i == local:
 				yaw = 0
 				pitch = -0.26
-		if checkpoint >= course.spawns.size() and p.is_on_floor():
+		if checkpoint >= FIRST:
+			if i==0:
+				tools_ui.track(self,p,dt)
+		elif checkpoint >= course.spawns.size() and p.is_on_floor():
 			var delta = p.position - course.campus.BASE
 			var lane = roundi(delta.x / course.campus.SPAN)
 			if absf(delta.z) < 2 and lane >= 0 and lane < course.campus.starts.size() and absf(delta.x - lane * course.campus.SPAN) < 2:
@@ -452,7 +513,7 @@ func simulate(dt, input):
 				if p.has_meta("finished_lane"):
 					p.remove_meta("finished_lane")
 		elif p.is_on_floor() and p.position.y >= 3.9:
-			for j in range(checkpoint + 1, course.spawns.size()):
+			for j in range(checkpoint + 1, course.parkour_stage):
 				if p.position.distance_to(course.spawns[j]) < 3.35:
 					checkpoint = j
 					persist()
@@ -465,7 +526,7 @@ func simulate(dt, input):
 			box.linear_velocity = Vector3.ZERO
 			box.angular_velocity = Vector3.ZERO
 	if (
-		not won
+		not won and not practice
 		and players.all(
 			func(p): return p.position.distance_to(course.finish_spawn) < 3.45 and p.is_on_floor()
 		)
@@ -482,6 +543,13 @@ func _physics_process(dt):
 	tick += 1
 	if mode == "" or (mode == "solo" and not ui.hud.visible):
 		return
+	if tools_ui.frozen:
+		for actor in players:
+			actor.get_node("Rig").set_physics_process(tools_ui.single_step)
+		PhysicsServer3D.set_active(tools_ui.single_step)
+		if not tools_ui.single_step:
+			return
+	tools_ui.single_step = false
 	if session.pending:
 		session.age += dt
 		if session.age > 10:
@@ -490,9 +558,11 @@ func _physics_process(dt):
 	if not won:
 		elapsed += dt
 	course.advance(dt)
+	if checkpoint >= FIRST:
+		course.district.advance(course.clock,dt,players)
 	var input = (
 		C.read(yaw, pitch)
-		if ui.hud.visible and (get_window().has_focus() or test_mode)
+		if not tools_ui.flying and not tools_ui.panel.visible and ui.hud.visible and (get_window().has_focus() or test_mode)
 		else NEUTRAL
 	)
 	if steering.is_valid():

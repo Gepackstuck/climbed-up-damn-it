@@ -4,6 +4,7 @@ const C = preload("res://scripts/player/controls.gd")
 signal grabbed(index: int)
 signal released(index: int)
 var loads = [0.0, 0.0]
+var fatigue = [Vector3.ZERO,Vector3.ZERO]
 var strain = [0.0, 0.0]
 var velocities = [Vector3.ZERO, Vector3.ZERO]
 var points = [null, null]
@@ -141,6 +142,8 @@ func probe(p, i, forward, wish):
 	if p.previous & C.PULL:
 		aim = 1.15
 	var lateral = clampf(forward.dot(right) + wish.dot(right) * 0.55, -0.78, 0.78)
+	if p.buttons & C.WALK:
+		lateral = clampf(lateral-sign_x*0.58,-0.94,0.94)
 	var other = points[1 - i]
 	var best = {}
 	var score = -INF
@@ -195,6 +198,8 @@ func update(p, dt, buttons, wish, forward):
 		blocked = buttons & (C.LEFT | C.RIGHT)
 	for i in 2:
 		if points[i] == null:
+			var recovery = 0.16 if buttons & C.PUSH else 0.075
+			fatigue[i] = fatigue[i].move_toward(Vector3.ZERO,dt*recovery)
 			strain[i] = maxf(0, strain[i] - dt * 0.85)
 		elif surfaces[i] is PhysicsBody3D and not surfaces[i].collision_layer:
 			drop(i)
@@ -249,9 +254,15 @@ func update(p, dt, buttons, wish, forward):
 		if not on_bar:
 			var wrist = (points[i] - p.position - Vector3.UP * 1.38).normalized()
 			quality *= 1 - 0.18 * absf(wrist.dot(normal.cross(Vector3.UP)))
+		var intensity = clampf(loads[i]/p.cfg.gravity,0,2.4)
+		var exertion = Vector3(intensity/quality, intensity*(0.6+effort),effort*(1.3-0.2*legs))
+		var rest = 0.021 if not on_bar and effort<0.08 and count()==2 else 0.0
+		fatigue[i] = (fatigue[i]+dt*(exertion*0.026-Vector3.ONE*rest)).clamp(Vector3.ZERO,Vector3.ONE)
+		var exhausted = maxf(fatigue[i].x,maxf(fatigue[i].y,fatigue[i].z))
+		quality *= 1.0-0.4*smoothstep(0.6,1,exhausted)
 		var overload = maxf(0, loads[i] / (p.cfg.gravity * quality) - 1.65)
 		strain[i] = clampf(strain[i] + dt * (minf(6, overload) - 0.24), 0, 1)
-		if strain[i] >= 1:
+		if strain[i] >= 1 or exhausted>=1:
 			p.stumbled.emit()
 			drop(i)
 			blocked |= C.LEFT << i
@@ -343,6 +354,13 @@ func climb(p, dt, wish):
 	climb_drive = lerpf(climb_drive, drive_target, 1 - exp(-dt * 7))
 	var leg_drive = climb_drive
 	var pull_rise = 0.74 if arms == 2 else 0.62
+	if p.buttons & C.TUCK:
+		leg_drive += 2.6*feet.climb_weight*feet.climb_weight
+	if p.buttons & C.WALK and effort>0:
+		var back = ray(p,hip_center,hip_center+normal*1.05)
+		if back and back.normal.dot(normal)<-0.8:
+			leg_drive += 5.5
+			stamina = minf(1,stamina+dt*0.038)
 	var hang = 2.12 - effort * pull_rise + (0.05 if arms == 1 else 0.0)
 	var mean_y = 0.0
 	for i in 2:

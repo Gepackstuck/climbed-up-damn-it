@@ -1,7 +1,10 @@
 extends CharacterBody3D
 
 const C = preload("res://scripts/player/controls.gd")
-const cfg = preload("res://resources/balance.tres")
+var cfg = preload("res://resources/balance.tres").duplicate()
+var swimming = false
+var hand_mode = 0
+var hold_offset = Vector3.ZERO
 var grip = preload("res://scripts/player/grip.gd").new()
 var motion = preload("res://scripts/player/motion.gd").new()
 var vault = preload("res://scripts/player/vault.gd").new()
@@ -73,6 +76,7 @@ func respawn(at):
 	velocity = Vector3.ZERO
 	force = Vector3.ZERO
 	grip.clear(0.18)
+	grip.fatigue.fill(Vector3.ZERO)
 	grip.stamina = 1
 	tumble = 0
 	roll = 0
@@ -204,6 +208,16 @@ func step(dt, input):
 		air_time = 0.0
 		leap = 0
 		return
+	if swimming and not grip.count() and not buttons & (C.LEFT | C.RIGHT):
+		var vertical = float(bool(buttons & C.JUMP))-float(bool(buttons & C.TUCK))
+		velocity = velocity.lerp(input[0]*3.6+Vector3.UP*(1.9+vertical*4.8),1-exp(-dt*5))
+		velocity += force*dt
+		force = Vector3.ZERO
+		tumble = 0
+		roll = lerp_angle(roll,0.0,dt*6)
+		move_and_slide()
+		state = "swim"
+		return
 	if tumble > 0 and not is_on_floor() and buttons & (C.LEFT | C.RIGHT):
 		if grip.update(self, dt, buttons, input[0], forward):
 			tumble = 0
@@ -267,6 +281,13 @@ func step(dt, input):
 	move_and_slide()
 	balance.update(self, dt, incoming)
 	if airborne and is_on_floor():
+		for i in get_slide_collision_count():
+			var contact = get_slide_collision(i)
+			if contact.get_normal().y > 0.8 and contact.get_collider().has_meta("bounce"):
+				velocity.y = contact.get_collider().get_meta("bounce")
+				launched.emit()
+				state = "air"
+				return
 		var relative = incoming - get_platform_velocity()
 		var impact = maxf(0, -relative.dot(get_floor_normal()))
 		balance.sink_speed = maxf(0, impact - 2) * 0.94
@@ -281,7 +302,7 @@ func step(dt, input):
 				impact *= 0.84
 			impact *= 0.8
 		landed.emit(impact)
-		if impact > cfg.impact or abs(roll) > 1.22:
+		if impact > cfg.impact or abs(roll) > 1.22 or abs(motion.bank) > 1.22:
 			fall(clampf(0.55 + (impact - 10) * 0.065, 0.58, 1.6))
 	if tumble > 0:
 		state = "fall"

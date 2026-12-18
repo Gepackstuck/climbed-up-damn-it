@@ -20,11 +20,14 @@ var swing_offset := 0.0
 var swing: AnimatableBody3D
 var clock := 0.0
 var finish_spawn = Vector3.ZERO
+var district = preload("res://scripts/levels/district.gd").new()
 var campus = preload("res://scripts/levels/campus.gd").new()
 var parkour_stage := 0
 
 
 func spawn_at(index):
+	if index >= spawns.size()+campus.starts.size():
+		return district.start(index-spawns.size()-campus.starts.size())
 	return spawns[index] if index < spawns.size() else campus.starts[index - spawns.size()]
 
 
@@ -300,7 +303,7 @@ func load_support(p):
 			var lever = p.position.x - swing.position.x
 			swing_speed += clampf((p.incoming.x - p.velocity.x) * 0.11 + lever * maxf(0, -p.incoming.y) * 0.035, -1.3, 1.3)
 		var id = hit.get_collider().get_meta("fragile", -1)
-		if id >= 0 and hit.get_normal().y > 0.7 and break_times[id] < 0:
+		if id >= 0 and not hit.get_collider().has_meta("capacity") and hit.get_normal().y > 0.7 and break_times[id] < 0:
 			break_times[id] = clock
 
 

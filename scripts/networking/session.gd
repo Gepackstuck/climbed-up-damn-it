@@ -13,6 +13,7 @@ var pending := false
 var sequence := 0
 var ack := 0
 var history = {}
+var prop_frames = {}
 var edges := 0
 var last_jump := 0
 var previous_bits := 0
@@ -66,6 +67,7 @@ func stop():
 	last_jump = 0
 	previous_bits = 0
 	history.clear()
+	prop_frames.clear()
 	command = [Vector3.ZERO, 0.0, 0, 0.0]
 
 
@@ -88,7 +90,7 @@ func control(seq: int, move: Vector3, yaw: float, bits: int, pitch: float, jump_
 		return
 	if not is_finite(pitch) or absf(pitch) > 1.3:
 		return
-	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 2047:
+	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 8191:
 		return
 	if jump_seq > ack and jump_seq <= seq and seq - jump_seq <= 6:
 		edges |= C.JUMP
@@ -131,15 +133,30 @@ func publish(players, course, link, checkpoint, won, elapsed):
 				p.balance.sway,
 				p.motion.roll_time,
 				p.vault.snapshot(),
-				p.buttons
+				p.buttons, p.motion.bank, p.motion.twist, p.motion.handstand, p.motion.cart_side
 			]
 		)
-	var props = []
-	for obj in course.props:
-		props.append(obj.transform)
+	# Keep rigid body batches below the transport MTU, independent from player snapshots.
+	var props = {}
+	for i in course.props.size():
+		var obj = course.props[i]
+		if obj.position.distance_squared_to(players[1].position)<10000:
+			props[i] = obj.transform
+			if props.size()==12:
+				objects.rpc_id(guest,course.clock,props)
+				props = {}
+	if not props.is_empty():
+		objects.rpc_id(guest,course.clock,props)
 	snapshot.rpc_id(
-		guest, [ack, states, props, course.clock, link.tension, checkpoint, won, elapsed, course.break_times]
+		guest, [ack, states, {}, course.clock, link.tension, checkpoint, won, elapsed, PackedFloat32Array(course.break_times)]
 	)
+
+
+@rpc("authority","call_remote","unreliable",3)
+func objects(stamp:float,batch:Dictionary):
+	for id in batch:
+		if not prop_frames.has(id) or prop_frames[id][0]<stamp:
+			prop_frames[id] = [stamp,batch[id]]
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)

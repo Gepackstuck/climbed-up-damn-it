@@ -10,6 +10,9 @@ const SKIN = "b86a46"
 var pelvis = Node3D.new()
 var jacket = Node3D.new()
 var head = Node3D.new()
+var straps = []
+var fingers = []
+var soles = []
 var limbs = []
 var ends = []
 var shoulders = []
@@ -79,6 +82,12 @@ func build(parent, color):
 		)
 		hook.rotation = Vector3(1.48, 0.68 * s, 0)
 		hook.scale.z = 1.65
+		var strap = Node3D.new()
+		pelvis.add_child(strap)
+		strap.position = Vector3(s*0.165,0.014,0.095)
+		G.box(strap,Vector3(0,-0.112,0),Vector3(0.028,0.224,0.012),STRAP)
+		G.box(strap,Vector3(0,-0.205,0),Vector3(0.035,0.028,0.019),GOLD)
+		straps.append(strap)
 	G.tube(jacket, Vector3(0, 0.23, 0), 0.134, 0.10, INK, 0.144)
 	G.tube(jacket, Vector3(0, 0.252, 0), 0.143, 0.03, "9c392b")
 	jacket.add_child(kit)
@@ -154,7 +163,17 @@ func build(parent, color):
 		parent.add_child(end)
 		ends.append(end)
 		if arm:
-			G.ball(end, Vector3.ZERO, Vector3(0.14, 0.177, 0.15), LEATHER)
+			G.ball(end,Vector3.ZERO,Vector3(0.14,0.13,0.115),LEATHER)
+			var digits = []
+			for j in 4:
+				var knuckle = Node3D.new()
+				end.add_child(knuckle)
+				knuckle.position = Vector3((j-1.5)*0.029,-0.038,-0.026)
+				var length = 0.076+0.009*sin(j*PI/3)
+				G.box(knuckle,Vector3(0,-length*0.5,0),Vector3(0.025,length,0.034),LEATHER)
+				G.ball(knuckle,Vector3(0,-length,0.008),Vector3(0.026,0.036,0.035),INK)
+				digits.append(knuckle)
+			fingers.append(digits)
 			G.ball(
 				end,
 				Vector3((1 if i == 0 else -1) * 0.064, 0, -0.034),
@@ -165,7 +184,9 @@ func build(parent, color):
 		else:
 			G.ball(end, Vector3(0, 0.025, -0.045), Vector3(0.176, 0.18, 0.32), LEATHER)
 			G.box(end, Vector3(0, -0.056, -0.053), Vector3(0.17, 0.063, 0.306), INK)
-			G.ball(end, Vector3(0, -0.012, -0.157), Vector3(0.171, 0.115, 0.14), INK)
+			soles.append(G.ball(end,Vector3(0,-0.012,-0.157),Vector3(0.171,0.115,0.14),INK))
+			for j in 5:
+				G.box(end,Vector3(0,-0.09,0.062-j*0.057),Vector3(0.158,0.015,0.026),LEATHER)
 			for j in 3:
 				G.box(
 					end,

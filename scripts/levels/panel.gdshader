@@ -1,6 +1,7 @@
 shader_type spatial;
 uniform vec3 paint : source_color;
 uniform vec3 extent;
+uniform int finish = 0;
 varying vec3 local;
 varying vec3 face;
 
@@ -33,4 +34,17 @@ void fragment() {
 	ALBEDO = paint * light * (1.0-0.65*bolt);
 	ROUGHNESS = 0.62;
 	METALLIC = 0.18;
+	if (finish == 1) {
+		METALLIC = 0.72;
+		ROUGHNESS = 0.30 + grain(floor(uv*vec2(4.0,170.0))) * 0.14;
+	} else if (finish == 2) {
+		ALBEDO *= 0.84 + 0.16*sin(q.x*115.0 + 1.6*sin(q.y*3.0));
+		METALLIC = 0.0;
+	} else if (finish == 3) {
+		ROUGHNESS = 0.12;
+		ALBEDO = mix(ALBEDO, paint, 0.58);
+	} else if (finish == 4) {
+		ALBEDO *= 0.68 + 0.5*grain(floor(q*22.0));
+		ROUGHNESS = 0.95;
+	}
 }

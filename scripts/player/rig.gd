@@ -113,7 +113,7 @@ func air_pose(p, v):
 
 
 func _physics_process(dt):
-	if not built:
+	if not built or not is_inside_tree():
 		return
 	var p = get_parent()
 	var speed = Vector2(p.velocity.x, p.velocity.z).length()
@@ -234,16 +234,30 @@ func _physics_process(dt):
 		center.y -= p.vault.center_drop
 	var shoulder_roll = smoothstep(0, 1, 1 - p.motion.roll_time / 0.46) if p.motion.roll_time > 0 else 0.0
 	var body_pitch = vault_pitch if vaulting else lean.x
-	var body_roll = vault_roll if vaulting else lean.z
+	var body_roll = vault_roll if vaulting else lean.z + p.motion.bank
+	var spin = p.vault.spin if vaulting else p.motion.twist
+	var acro = 1-p.motion.handstand/0.72 if p.motion.handstand>0 else 0
+	if acro>0:
+		if p.motion.cart_side:
+			body_roll = -p.motion.cart_side*TAU*acro
+		else:
+			body_pitch = -TAU*acro
+		center.y += 0.29*sin(PI*acro)
+	if climbing_pose and p.buttons & C.TUCK:
+		body_pitch -= 0.32
+		center -= p.grip.normal*0.065
+	if p.state == "swim":
+		body_pitch = -1.04
+		body_roll = sin(feet.clock*6)*0.19
 	body_pitch -= TAU * shoulder_roll
 	body_roll += sin(PI * shoulder_roll) * 0.48
-	var basis = heading * Basis.from_euler(Vector3(p.roll + body_pitch, lean.y, body_roll))
+	var basis = heading * Basis.from_euler(Vector3(p.roll + body_pitch, lean.y+spin, body_roll))
 	var lower = (
-		Basis(Vector3.UP, hips_yaw)
+		Basis(Vector3.UP, hips_yaw+spin)
 		* Basis.from_euler(Vector3(
-			p.roll + body_pitch * 0.75 - TAU * shoulder_roll * 0.25,
+			p.roll + body_pitch * (1.0 if acro>0 else 0.75) - TAU * shoulder_roll * 0.25,
 			feet.twist + climb_weight * 0.12,
-			body_roll * 0.7 + feet.pressure * 0.095 - climb_weight * 0.12
+			body_roll * (1.0 if acro>0 else 0.7) + feet.pressure * 0.095 - climb_weight * 0.12
 		))
 	)
 	var chest_twist = -feet.twist * 1.5 - p.motion.yaw_speed * 0.045 - vault_roll * 0.15
@@ -345,7 +359,7 @@ func _physics_process(dt):
 		if vaulting:
 			var vp = p.vault
 			if arm:
-				var free = vp.kind in ["speed", "lazy", "safety"] and i != vp.arm_index
+				var free = vp.kind in ["speed","lazy","safety","palm","thief","rail","reverse"] and i != vp.arm_index
 				var balance_arm = center + chest * Vector3(
 					side * (0.54 if free else 0.33),
 					0.10 if free else -0.02,
@@ -358,9 +372,9 @@ func _physics_process(dt):
 				pole = chest * Vector3(side * 0.62, -0.95, 0.18)
 			else:
 				var down = center + lower * Vector3(side * 0.153, -0.80, 0.0)
-				if vp.kind == "safety" and i - 2 != vp.arm_index:
+				if vp.kind in ["safety","gate","pop"] and i - 2 != vp.arm_index:
 					b = down.lerp(vp.hand_points[1 - vp.arm_index] + Vector3.UP * 0.085, vp.hand_weight)
-				elif vp.kind == "lazy":
+				elif vp.kind in ["lazy","thief","rail","palm"]:
 					b = down.lerp(center + lower * Vector3(-vp.roll_side * 0.38, -0.23, -0.55), vp.extend)
 				elif vp.kind == "speed":
 					var swing = center + lower * Vector3(-vp.roll_side * 0.36 + side * 0.08, -0.28, -0.12)
@@ -412,8 +426,10 @@ func _physics_process(dt):
 				b = b.lerp(a + basis * Vector3(side * 0.79, 0.17, -0.22), minf(1, sway.length() * 1.7))
 			if p.grip.points[i] != null:
 				b = p.grip.visual[i]
+				b += heading.x * sin(feet.clock*47+i)*0.014*smoothstep(0.58,1,p.grip.fatigue[i].length())
 			elif p.held:
-				b = p.held.global_position + heading * Vector3(side * 0.35, 0, 0.28)
+				if p.hand_mode==0 or side==p.hand_mode:
+					b = p.held.to_global(p.hold_offset)+heading*Vector3(side*0.27 if p.hand_mode==0 else 0,0,0.2)
 			elif p.tied or p.carrying:
 				b = center + basis * Vector3(side * 0.297, 0.21, -0.706)
 			elif p.previous & (C.LEFT << i) and not p.previous & C.RELEASE:
@@ -430,6 +446,14 @@ func _physics_process(dt):
 				var loading = clampf(p.grip.loads[i] / p.cfg.gravity, 0.0, 2.4)
 				a += (b - a).normalized() * loading * 0.024
 			a += (b - a).limit_length(0.86) * 0.07
+		if acro>0:
+			var extension = basis*Vector3(side*0.34,0.78 if arm else -0.78,0)
+			b = b.lerp(a+extension,smoothstep(0,0.18,acro)*(1-smoothstep(0.82,1,acro)))
+			if arm and absf(acro-0.5+side*p.motion.cart_side*0.055)<0.1:
+				b.y = p.position.y+0.07
+		if p.state == "swim":
+			var stroke = feet.clock*5.2+i*PI
+			b = a+heading*Vector3(side*0.16,sin(stroke)*0.45,cos(stroke)*0.72) if arm else a+heading*Vector3(side*0.1,sin(stroke)*0.25,0.78)
 		if preparing and arm and not p.held and not hanging:
 			b += heading.z * 0.26
 		if bar and p.buttons & C.TUCK and not arm:
@@ -451,6 +475,9 @@ func _physics_process(dt):
 	align(suit.jacket, x[0], x[1], basis.z)
 	suit.kit.rotation.x = clampf(angular.x * 0.03 + kit_swing.x, -0.32, 0.32)
 	suit.kit.rotation.z = clampf(angular.z * 0.03 + kit_swing.y, -0.28, 0.28)
+	for strap in suit.straps:
+		strap.rotation.x = lerpf(strap.rotation.x,clampf(v.z*0.095+kit_swing.x*2,-1.2,0.7),1-exp(-dt*12))
+		strap.rotation.z = lerpf(strap.rotation.z,clampf(kit_swing.y*2+v.x*0.08,-0.72,0.72),1-exp(-dt*9))
 	suit.pelvis.global_transform = Transform3D(lower, x[0])
 	var head_pitch = clampf(p.aim * 0.52 - lean.x * 0.42, -0.66, 0.56)
 	suit.head.global_transform = Transform3D(
@@ -480,4 +507,10 @@ func _physics_process(dt):
 			var edge = 0.205 if roll_angle < 0 else 0.10
 			var rise = edge * absf(sin(roll_angle)) - 0.087 * (1 - cos(roll_angle))
 			end += feet.normals[i - 2] * maxf(0, rise - 0.015)
+		if i<2:
+			var clench = p.grip.points[i]!=null or (p.held and p.hand_mode in [0,i*2-1]) or vaulting
+			for digit in suit.fingers[i]:
+				digit.rotation.x = lerpf(digit.rotation.x,-1.62 if clench else -0.18,1-exp(-20*dt))
+		else:
+			suit.soles[i-2].rotation.x = -feet.rolls[i-2]*0.55
 		suit.ends[i].global_transform = Transform3D(orientation, end)

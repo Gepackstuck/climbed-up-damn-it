@@ -11,6 +11,8 @@ const THROW = 128
 const RESET = 256
 const WALK = 512
 const RELEASE = 1024
+const FOOT_L = 2048
+const FOOT_R = 4096
 const ACTIONS = {
 	"up": [KEY_W, JOY_AXIS_LEFT_Y, -1],
 	"down": [KEY_S, JOY_AXIS_LEFT_Y, 1],
@@ -31,10 +33,12 @@ const ACTIONS = {
 	"reset": [KEY_R, JOY_BUTTON_BACK],
 	"walk": [KEY_ALT, JOY_BUTTON_LEFT_STICK],
 	"release": [KEY_Z, JOY_BUTTON_Y],
-	"menu": [KEY_ESCAPE, JOY_BUTTON_START]
+	"menu": [KEY_ESCAPE, JOY_BUTTON_START],
+	"foot_l": [KEY_Q, JOY_BUTTON_DPAD_LEFT],
+	"foot_r": [KEY_E, JOY_BUTTON_DPAD_RIGHT]
 }
 const BUTTONS = [
-	"jump", "lh", "rh", "pull", "push", "tuck", "use", "throw", "reset", "walk", "release"
+	"jump", "lh", "rh", "pull", "push", "tuck", "use", "throw", "reset", "walk", "release", "foot_l", "foot_r"
 ]
 
 

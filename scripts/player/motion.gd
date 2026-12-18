@@ -4,6 +4,10 @@ const C = preload("res://scripts/player/controls.gd")
 const TRACTION = {"frost":0.69, "concrete":1.0, "wood":0.88, "metal":0.76, "wet":0.43, "ice":0.12, "snow":0.63, "gravel":0.72}
 var surface = "concrete"
 var fall_side = 1
+var handstand = 0.0
+var cart_side = 0.0
+var bank = 0.0
+var twist = 0.0
 var roll_time = 0.0
 var wall_time = 0.0
 var wall_running = false
@@ -118,6 +122,16 @@ func update(p, dt, wish, buttons, pressed, forward):
 		buffer = 0
 		coyote = 0
 		return
+	handstand = maxf(0,handstand-dt)
+	if p.is_on_floor() and pressed & C.TUCK and buttons & C.WALK and not p.held and wish.length()>0.55:
+		handstand = 0.72
+		cart_side = signf(wish.dot(forward.cross(Vector3.UP))) if absf(wish.dot(forward))<0.7 else 0.0
+	if handstand>0 and p.is_on_floor():
+		p.velocity = (wish*3.4 if wish.length()>0.3 else forward*2.7)+Vector3.DOWN*0.4
+		p.facing = atan2(-forward.x,-forward.z)
+		drive = Vector3.ZERO
+		buffer = 0
+		return
 	var v = p.velocity.slide(Vector3.UP)
 	var grounded = p.is_on_floor()
 	var speed = cfg.walk if buttons & C.WALK else cfg.run
@@ -178,6 +192,12 @@ func update(p, dt, wish, buttons, pressed, forward):
 			wall_time -= dt
 			p.velocity = along.normalized() * minf(6, maxf(3.2, v.length())) - wall * 1.2
 			p.velocity.y = wall_time * 7.5 if along.length() < 0.55 else -0.75
+			if buttons & C.FOOT_L or buttons & C.FOOT_R:
+				var push_side = wall.cross(Vector3.UP)*(1 if buttons & C.FOOT_R else -1)
+				p.velocity += push_side*2.5
+	if not grounded and wall.length_squared()>0.5 and buttons & C.WALK and p.velocity.y < -2:
+		p.velocity.y = move_toward(p.velocity.y,-2,dt*36)
+		p.velocity -= wall*dt*14
 	if buffer > 0 and coyote > 0:
 		slide_time = 0
 		var footing = 1.0 - 0.16 * p.balance.sway.length() - 0.07 * absf(sin(p.roll))
@@ -187,7 +207,17 @@ func update(p, dt, wish, buttons, pressed, forward):
 		p.leap = 1
 		buffer = 0
 		coyote = 0
-	if buttons & C.TUCK and not p.is_on_floor() and slide_time <= 0:
+	var lateral = wish.dot(forward.cross(Vector3.UP))
+	var tuck = buttons & C.TUCK and not grounded and slide_time <= 0
+	if tuck and absf(lateral)>0.62 and absf(p.roll)<0.4 and not buttons & C.PULL:
+		bank = wrapf(bank-signf(lateral)*cfg.spin*dt,-PI,PI)
+		angular = 0
+	elif tuck and buttons & C.PULL:
+		twist = wrapf(twist + (1 if lateral>=0 else -1)*cfg.spin*dt,-PI,PI)
+	else:
+		bank = lerp_angle(bank,0,1-exp(-dt*12))
+		twist = lerp_angle(twist,0,1-exp(-dt*12))
+	if tuck and absf(lateral)<=0.62 and not buttons & C.PULL:
 		angular = move_toward(angular, cfg.spin * (1 if wish.dot(forward) < -0.25 else -1), dt * 44)
 		rotation_travel += angular * dt
 		if absf(rotation_travel) >= TAU - 0.18:

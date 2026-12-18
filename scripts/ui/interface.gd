@@ -1,7 +1,8 @@
 extends CanvasLayer
 
 const C = preload("res://scripts/player/controls.gd")
-const NAMES = preload("res://scripts/levels/ascent.gd").NAMES + preload("res://scripts/levels/campus.gd").NAMES
+const District = preload("res://scripts/levels/district.gd")
+const NAMES = preload("res://scripts/levels/ascent.gd").NAMES + preload("res://scripts/levels/campus.gd").NAMES + District.NAMES
 const WHITE = "fff5df"
 const NAVY = "10293b"
 const ORANGE = "ff793c"
@@ -26,7 +27,7 @@ const CAPTIONS = [
 	"К флагу",
 	"Шаг",
 	"Отпустить",
-	"Меню"
+	"Меню", "Левая нога / поворот", "Правая нога / поворот"
 ]
 signal selected(mode, addr)
 signal changed
@@ -148,19 +149,19 @@ func _ready():
 	menu.custom_minimum_size.x = 417
 	menu.add_theme_stylebox_override("panel", style("0d2639f5", 20, 30))
 	menu.add_child(buttons)
-	buttons.add_theme_constant_override("separation", 10)
+	buttons.add_theme_constant_override("separation", 7)
 	label(buttons, "▲   ПУТЬ К ОБЛАКАМ     /     01", 15, MINT)
-	var title = label(buttons, "UP WE GO!", 58)
+	var title = label(buttons, "UP WE GO!", 49)
 	var font = FontVariation.new()
 	font.base_font = ThemeDB.fallback_font
 	font.variation_embolden = 1.1
 	title.add_theme_font_override("font", font)
 	status = label(buttons, "", 16, "c9e2ec")
-	status.custom_minimum_size = Vector2(348, 48)
+	status.custom_minimum_size = Vector2(348, 38)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	resume = button(buttons, "Продолжить", func(): selected.emit("resume", ""), true)
 	primary = button(buttons, "Играть одному", func(): selected.emit("solo", ""), true)
-	host = button(buttons, "Создать игру для двоих", func(): selected.emit("host", ""))
+	host = button(buttons, "Восхождение вдвоём", func(): selected.emit("host", ""))
 	var row = HBoxContainer.new()
 	buttons.add_child(row)
 	address = LineEdit.new()
@@ -172,22 +173,25 @@ func _ready():
 	row.add_child(address)
 	join = button(row, " Подключиться ", connect_ip)
 	address.text_submitted.connect(func(_value): connect_ip())
+	label(buttons, "СВОБОДНАЯ ИГРА   /   место старта", 15, MINT)
 	var training = HBoxContainer.new()
 	buttons.add_child(training)
-	for i in NAMES.size():
-		stage.add_item("%02d  %s" % [i, NAMES[i]])
-	stage.selected = 3
+	for i in range(NAMES.size()-District.NAMES.size(),NAMES.size()):
+		stage.add_item(NAMES[i],i)
+	for i in range(20,NAMES.size()-District.NAMES.size()):
+		stage.add_item(NAMES[i],i)
+	for i in 20:
+		stage.add_item("Маршрут • " + NAMES[i],i)
+	stage.selected = 0
 	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage.fit_to_longest_item = false
 	stage.clip_text = true
 	stage.add_theme_font_size_override("font_size", 16)
 	training.add_child(stage)
-	button(training, " Тренировка ", func(): selected.emit("training", ""))
+	button(training, " Войти ", func(): selected.emit("free", ""), true)
 	var tracks = HBoxContainer.new()
 	buttons.add_child(tracks)
-	button(tracks, "Полигон", func(): selected.emit("campus", ""), true)
-	button(tracks, "Вдвоём", func(): selected.emit("campus_host", ""))
-	button(tracks, "Паркур", func(): selected.emit("parkour", ""))
+	button(tracks, "Свободная игра вдвоём", func(): selected.emit("free_host", ""))
 	button(buttons, "Управление и графика", open_settings)
 	button(buttons, "Выйти из игры", func(): get_tree().quit())
 	build_settings()
@@ -214,11 +218,11 @@ func show_menu(active, message = ""):
 	settings.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	resume.visible = active
-	primary.text = "Начать заново одному" if active else "Играть одному"
+	primary.text = "Начать восхождение заново" if active else "Восхождение"
 	status.text = (
 		message
 		if message
-		else "Пройдите маршрут или выберите участок для тренировки без сохранения."
+		else "Восхождение сохраняет прогресс. В свободной игре выбирайте любое место старта."
 	)
 	(resume if active else primary).grab_focus()
 
@@ -400,10 +404,13 @@ func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 	toast.visible = timer > 0
 	var campus_start = preload("res://scripts/levels/ascent.gd").NAMES.size()
 	var number = checkpoint - campus_start + 1 if checkpoint >= campus_start else checkpoint
+	var first = NAMES.size()-District.NAMES.size()
+	if checkpoint >= first:
+		number = checkpoint-first+1
 	section_title.text = "%02d   %s" % [number, NAMES[checkpoint]]
 	var status_text = "СВЯЗКА" if linked else ("ХОСТ" if mode == "host" else "СОЛО")
 	if practice:
-		status_text = "ТРЕНИРОВКА"
+		status_text = "СВОБОДА"
 	info.text = (
 		"%02d:%02d    /    %d м    /    %s"
 		% [int(elapsed / 60), int(elapsed) % 60, roundi(p.position.y), status_text]
@@ -446,7 +453,11 @@ func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 					"Взгляд вверх + %s и %s   /   Подтянитесь и перенесите нижнюю руку"
 					% [keys.lh, keys.rh]
 				)
-	if checkpoint >= campus_start:
+	if checkpoint == campus_start-1:
+		msg = "Вольты • лестница • точность • балка • стена"
+	elif checkpoint >= first:
+		msg = District.HINTS[checkpoint-first] + "    /    M карта"
+	elif checkpoint >= campus_start:
 		msg = preload("res://scripts/levels/campus.gd").HINTS[checkpoint - campus_start] + "    /    [ ] станция    F4 физика"
 	if (checkpoint == 0 and p.position.z < 0 and p.position.z > -5) or p.grip.count():
 		msg = (

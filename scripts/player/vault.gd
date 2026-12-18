@@ -16,6 +16,8 @@ var edge_size := 0.4
 var roll_side := 1
 var arm_index := 1
 var hand_points = [Vector3.ZERO, Vector3.ZERO]
+var spin := 0.0
+var contact = null
 var pose_pitch := 0.0
 var pose_roll := 0.0
 var tuck := 0.0
@@ -41,8 +43,12 @@ func try_start(p, buffered, wish, forward):
 		return false
 	var horizontal = Vector3(p.velocity.x, 0.0, p.velocity.z)
 	var hspeed = horizontal.length()
-	if hspeed < 2.1 or (not buffered and hspeed < 3.2):
-		return false
+	var stalled = hspeed < 2.1 or (not buffered and hspeed < 3.2)
+	if stalled:
+		if not p.is_on_wall() or wish.length()<0.8 or wish.dot(p.get_wall_normal())>-0.76:
+			return false
+		horizontal = wish.normalized()*2.5
+		hspeed = 2.5
 	var dir = horizontal / hspeed
 	if wish.length() > 0.35 and wish.normalized().dot(dir) < -0.05:
 		return false
@@ -62,6 +68,8 @@ func try_start(p, buffered, wish, forward):
 		break
 	if face.is_empty():
 		return false
+	if stalled and not face.collider.has_meta("vault_kind"):
+		return false
 	var face_point = face.position
 	var face_dist = (face_point - p.position).dot(dir)
 	if face_dist < 0.2 or face_dist > reach:
@@ -80,7 +88,8 @@ func try_start(p, buffered, wish, forward):
 	var sample_step = 0.14
 	var last_on = 0.0
 	var edge = -1.0
-	for k in 7:
+	var long_box = face.collider.get_meta("vault_kind","") in ["double","dive"] or p.buttons & C.FOOT_L
+	for k in (16 if long_box else 7):
 		var off = 0.18 + k * sample_step
 		var sample = Vector3(face_point.x, top + 0.18, face_point.z) + dir * off
 		var down = ray(p, sample, sample - Vector3.UP * 0.4)
@@ -94,7 +103,7 @@ func try_start(p, buffered, wish, forward):
 		else:
 			edge = (last_on + off) * 0.5 if k > 0 else off * 0.5
 			break
-	if edge < 0.12 or edge > 1.05:
+	if edge < 0.12 or edge > (2.18 if long_box else 1.05):
 		return false
 	var ahead = face_point + dir * (edge + 0.1)
 	ahead.y = p.position.y + 0.38
@@ -132,7 +141,14 @@ func try_start(p, buffered, wish, forward):
 			chosen = "safety"
 		elif absf(face.normal.dot(right)) > 0.42:
 			chosen = "lazy"
-	kind = chosen
+	if not face.collider.has_meta("vault_kind"):
+		if p.buttons & C.FOOT_L:
+			chosen = "double" if edge>1.3 else ("pop" if height>1 else "reverse")
+		elif p.buttons & C.FOOT_R:
+			chosen = "turn" if p.buttons & C.PULL else ("thief" if absf(face.normal.dot(right))>0.3 else "palm")
+	kind = "safety" if stalled else chosen
+	contact = face.collider
+	spin = 0
 	direction = dir
 	edge_size = edge
 	top_y = top
@@ -150,12 +166,12 @@ func try_start(p, buffered, wish, forward):
 	progress = 0.0
 	previous_y = start.y
 	roll_side = 1
-	var lateral = p.velocity.dot(right)
+	var lateral = face.normal.dot(right)*hspeed + wish.dot(right)
 	if absf(lateral) > 0.35:
 		roll_side = 1 if lateral > 0.0 else -1
 	arm_index = 1 if roll_side > 0 else 0
 	var hand_center = Vector3(face_point.x, top + 0.035, face_point.z)
-	if kind == "kong":
+	if kind in ["kong","double","dive","pop","pass","gate","turn"]:
 		hand_center += dir * minf(edge * 0.35, 0.22)
 		hand_points[0] = hand_center - right * 0.20
 		hand_points[1] = hand_center + right * 0.20
@@ -200,7 +216,7 @@ func update(p, dt):
 		p.velocity += p.force * dt
 		return
 	p.velocity = direction * speed + Vector3.UP * clampf(vertical, -8.0, 8.0)
-	if kind == "kong":
+	if kind in ["kong","double","dive","pop","pass","gate","turn"]:
 		pose_pitch = -1.15 * pulse
 		pose_roll = 0.0
 		tuck = smoothstep(0.10, 0.25, t) * (1.0 - smoothstep(0.62, 0.86, t))
@@ -221,6 +237,35 @@ func update(p, dt):
 		extend = 0.0
 		hand_weight = smoothstep(0.05, 0.18, t) * (1.0 - smoothstep(0.54, 0.70, t))
 		center_drop = 0.52 * pulse
+	match kind:
+		"double":
+			var second = smoothstep(0.39,0.59,t)
+			var center = start + direction * (start.distance_to(finish)*takeoff+0.36+edge_size*0.68*second)
+			center.y = top_y + 0.035
+			for i in 2:
+				hand_points[i] = center + direction.cross(Vector3.UP)*(i*2-1)*0.20
+			hand_weight = sin(PI*clampf((t-0.1)*1.25,0,1)*2)
+			hand_weight = absf(hand_weight)
+			pose_pitch *= 0.62+0.38*hand_weight
+		"dive":
+			pose_pitch = -1.42*pulse
+			tuck = smoothstep(0.31,0.6,t)*(1-smoothstep(0.72,0.96,t))
+		"reverse","palm","turn":
+			spin = smoothstep(0.08,0.95,t)*roll_side*(PI if kind=="turn" else TAU)
+			pose_roll *= 1.34 if kind=="palm" else 0.46
+		"thief":
+			arm_index = 0 if t < 0.5 else 1
+			extend = pulse
+			pose_pitch = 0.48*pulse
+		"gate":
+			pose_pitch *= 0.56
+			pose_roll = pulse*0.76
+		"pop","pass":
+			center_drop *= 0.48 if kind=="pop" else 0.24
+			pose_pitch *= 0.75
+		"rail":
+			extend = pulse
+			pose_roll *= 0.6
 	if kind == "safety":
 		pose_roll *= 0.38
 		center_drop *= 0.7
@@ -236,6 +281,16 @@ func update(p, dt):
 		hand_weight = 0.0
 		center_drop = 0.0
 		p.velocity = direction * speed + Vector3.DOWN * 0.8
+		if kind == "turn":
+			p.facing += PI
+			p.velocity = -direction * 0.55
+			if p.buttons & (C.LEFT | C.RIGHT):
+				for i in 2:
+					if p.buttons & (C.LEFT << i):
+						var point = finish - direction * (finish.distance_to(start)*(1-descent)+0.24)
+						point.y = top_y
+						point += direction.cross(Vector3.UP)*(1-2*i)*0.21
+						p.grip.attach(i,contact,point,direction,false)
 		p.balance.sink_speed = maxf(p.balance.sink_speed, 0.55 + (top_y - finish.y) * 0.35)
 		p.balance.landing = maxf(p.balance.landing, 0.3)
 		p.landed.emit(4.8 + (top_y - finish.y))
@@ -244,7 +299,7 @@ func update(p, dt):
 func snapshot():
 	if not active:
 		return []
-	return [kind,pose_pitch,pose_roll,tuck,extend,hand_weight,center_drop,arm_index,roll_side,hand_points]
+	return [kind,pose_pitch,pose_roll,tuck,extend,hand_weight,center_drop,arm_index,roll_side,hand_points,spin]
 
 
 func restore(data):
@@ -260,3 +315,4 @@ func restore(data):
 		arm_index = data[7]
 		roll_side = data[8]
 		hand_points = data[9]
+		spin = data[10]

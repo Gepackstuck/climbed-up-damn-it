@@ -18,6 +18,8 @@ var links = []
 var soles = [null, null]
 var pins = [null, null]
 var fresh = true
+# Per-joint inhibition decays independently after impacts.
+var shock = PackedFloat32Array()
 var strength := 1.0
 var volumes = []
 var torque := Vector3.ZERO
@@ -27,6 +29,7 @@ var feedback := Vector3.ZERO
 
 
 func _init():
+	shock.resize(15)
 	for i in 15:
 		pos.append(Vector3.ZERO)
 		old.append(Vector3.ZERO)
@@ -112,6 +115,7 @@ func step(p, dt):
 		if reset:
 			pos[i] = goals[i]
 			old[i] = pos[i]
+		shock[i] = 0 if reset else maxf(0,shock[i]-dt*1.65)
 		var core = i <= 1
 		var joint_root = i in [3, 6, 9, 12]
 		var muscle = 0.17 if core else (0.20 if joint_root else (0.075 if i == 2 else 0.078))
@@ -128,6 +132,11 @@ func step(p, dt):
 		if i in [4, 5, 7, 8]:
 			var brace = p.get_node("Rig").feet.blend[0 if i < 6 else 1]
 			muscle = lerpf(muscle, 0.34, brace)
+		if i>=3:
+			var root = 3+floori((i-3)/3.0)*3
+			var extension = pos[root].distance_to(pos[root+2])
+			var leverage = 1.0-0.18*smoothstep(0.78,0.91,extension)
+			muscle *= (1.0-shock[i]*0.82)*leverage
 		var drag = lerpf(0.95, 0.64 if core or joint_root else 0.80, strength)
 		var inertial = (pos[i] - old[i]).limit_length(0.4)
 		old[i] = pos[i]
@@ -144,6 +153,9 @@ func step(p, dt):
 		for root in ROOTS:
 			if pos[root].distance_squared_to(pos[root + 2]) < 0.042:
 				constrain(root, root + 2, 0.205)
+			var span = pos[root].distance_to(pos[root+2])
+			if span > (0.893 if root<9 else 0.87):
+				constrain(root,root+2,0.893 if root<9 else 0.87)
 			var middle = pos[root + 1]
 			var line = pos[root + 2] - pos[root]
 			var line_sq = line.length_squared()
@@ -193,6 +205,10 @@ func contacts(p, dt, final_pass):
 			continue
 		var relative = (pos[a] - old[a]).lerp(pos[b] - old[b], t) - hit.linear_velocity * dt
 		var speed = maxf(0, -relative.dot(normal))
+		if not final_pass and speed/dt>5.5 and not fresh:
+			var severity = clampf((speed/dt-5.5)*0.065,0,1)
+			shock[a] = maxf(shock[a],severity*(1-t))
+			shock[b] = maxf(shock[b],severity*t)
 		var correction = normal * minf(depth, 0.16)
 		var impulse = normal * speed - relative.slide(normal).limit_length(speed * 0.45)
 		# Move history with the penetration correction so it cannot launch the limb.

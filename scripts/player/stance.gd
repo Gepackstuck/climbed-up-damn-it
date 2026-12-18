@@ -1,5 +1,6 @@
 extends RefCounted
 
+const C = preload("res://scripts/player/controls.gd")
 var palms = [Vector3.ZERO, Vector3.ZERO]
 var blend = [0.0, 0.0]
 var anchors = [null, null]
@@ -25,6 +26,7 @@ var climb_to = [Vector3.ZERO, Vector3.ZERO]
 var climb_next_surface = [null, null]
 var climb_next_offset = [Vector3.ZERO, Vector3.ZERO]
 var climb_timing = [0.0, 0.0]
+var manual_time = [0.0,0.0]
 var climb_weight := 0.0
 
 
@@ -58,7 +60,7 @@ func update(p, heading, dt):
 		p.is_on_floor()
 		and p.state in ["idle", "run"]
 		and p.motion.slide_time <= 0
-		and not p.step_active
+		and not p.step_active and p.motion.handstand<=0
 	)
 	var pivoting = active and speed <= 0.24 and absf(p.motion.yaw_speed) > 1.1
 	var moving = active and (speed > 0.24 or pivoting)
@@ -185,6 +187,19 @@ func wall_probe(p, hip, heading, side, height, normal):
 func foothold(p, i, hip, heading, dt):
 	var n = p.grip.normal
 	var side = i * 2 - 1
+	manual_time[i] = maxf(0,manual_time[i]-dt)
+	if p.pressed & (C.FOOT_L << i) and climb_timing[i]<=0:
+		var y = clampf(p.aim*0.72-0.25,-0.68,0.35)
+		if p.buttons & C.TUCK:
+			y = 0.31
+		var manual = wall_probe(p,hip,heading,side*1.75,y,n)
+		if manual:
+			manual_time[i] = 1.15
+			climb_from[i] = wall[i] if wall[i]!=null else hip-Vector3.UP*0.6
+			climb_to[i] = manual.position+manual.normal*0.125
+			climb_next_surface[i] = manual.collider
+			climb_next_offset[i] = manual.collider.to_local(climb_to[i])
+			climb_timing[i] = 0.26
 	if climb_anchor[i] == null and climb_timing[i] <= 0.0:
 		var first = wall_probe(p, hip, heading, side, -0.39 - i * 0.08, n)
 		if first.is_empty():
@@ -219,7 +234,7 @@ func foothold(p, i, hip, heading, dt):
 				var distance = hip.distance_to(climb_anchor[i])
 				var compressed = climb_anchor[i].y > hip.y - 0.04 or distance < 0.30
 				var stretched = distance > 0.74
-				if (stretched or compressed) and climb_timing[1 - i] <= 0.0:
+				if (stretched or compressed) and (manual_time[i]<=0 or distance>0.88) and climb_timing[1 - i] <= 0.0:
 					var height = -0.49 if compressed else -0.35
 					var next = wall_probe(p, hip, heading, side, height, n)
 					if not next.is_empty():
