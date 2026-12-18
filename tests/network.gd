@@ -6,6 +6,7 @@ var role = ""
 var frames = 0
 var pilot = preload("res://tests/pilot.gd").new()
 var peak = 0.0
+var campus = false
 var route = false
 var swing_test = false
 var launched = false
@@ -19,6 +20,7 @@ func _initialize():
 func start():
 	var args = OS.get_cmdline_user_args()
 	role = args[0]
+	campus = args.has("campus")
 	route = args.has("route")
 	swing_test = args.has("swing")
 	game = preload("res://scenes/levels/movement_test.tscn").instantiate()
@@ -26,7 +28,7 @@ func start():
 	game.test_mode = true
 	game.audio.enabled = false
 	game.steering = drive
-	game.select(role, "127.0.0.1")
+	game.select("campus_host" if campus and role == "host" else role, "127.0.0.1")
 	if swing_test and role == "host":
 		game.checkpoint = 6
 		game.players[0].respawn(game.course.spawns[6])
@@ -39,6 +41,22 @@ func drive():
 	peak = maxf(peak, game.link.tension)
 	if frames % 120 == 0:
 		print(role, " ", game.players[0].position, " ", game.players[1].position, " peak=", peak)
+	if campus:
+		if role == "host" and frames == 10:
+			var key = InputEventKey.new()
+			key.pressed = true
+			key.keycode = KEY_BRACKETRIGHT
+			game._unhandled_input(key)
+		if game.checkpoint != game.course.spawns.size() + 1:
+			return game.NEUTRAL
+		if game.players.all(func(q): return q.position.z < -11 and q.position.y > 7.9):
+			if not reported:
+				print(role, " campus finish")
+			reported = true
+			if role == "client":
+				quit()
+			return game.NEUTRAL
+		return [Vector3.FORWARD, 0, 0, 0] if game.players[game.local].position.z >= -11.5 else game.NEUTRAL
 	if swing_test:
 		var actor = game.players[game.local]
 		var distance = game.course.spawns[6].z - actor.position.z
@@ -83,7 +101,7 @@ func _physics_process(_dt):
 	if not game:
 		return false
 	if role == "host" and frames > 0 and not game.link:
-		var success = reported if (route or swing_test) else peak > 0.1 and frames >= 240
+		var success = reported if (route or swing_test or campus) else peak > 0.1 and frames >= 240
 		print("HOST disconnect ", success)
 		quit(0 if success else 1)
 	elif game.tick > 1140:

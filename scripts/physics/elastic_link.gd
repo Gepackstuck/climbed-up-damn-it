@@ -32,6 +32,10 @@ func solve(players, inputs, dt):
 			p.tied = true
 			rest = 1.1 if buttons & C.PULL else minf(rest, 2.1)
 			var other = players[1 - i]
+			if length < 1.85 and other.velocity.y < -2 and not other.is_on_floor():
+				var catch_force = minf(75, -other.velocity.y * 12)
+				other.force += Vector3.UP * catch_force
+				p.force += (other.position - p.position).normalized() * catch_force * 0.28
 			if buttons & C.PULL and other.position.y < p.position.y - 0.18 and length < 3.2:
 				other.force += Vector3.UP * 33
 			if buttons & C.PUSH and length < 2.1:

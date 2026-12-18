@@ -1,7 +1,7 @@
 extends CanvasLayer
 
 const C = preload("res://scripts/player/controls.gd")
-const NAMES = preload("res://scripts/levels/ascent.gd").NAMES
+const NAMES = preload("res://scripts/levels/ascent.gd").NAMES + preload("res://scripts/levels/campus.gd").NAMES
 const WHITE = "fff5df"
 const NAVY = "10293b"
 const ORANGE = "ff793c"
@@ -183,6 +183,11 @@ func _ready():
 	stage.add_theme_font_size_override("font_size", 16)
 	training.add_child(stage)
 	button(training, " Тренировка ", func(): selected.emit("training", ""))
+	var tracks = HBoxContainer.new()
+	buttons.add_child(tracks)
+	button(tracks, "Полигон", func(): selected.emit("campus", ""), true)
+	button(tracks, "Вдвоём", func(): selected.emit("campus_host", ""))
+	button(tracks, "Паркур", func(): selected.emit("parkour", ""))
 	button(buttons, "Управление и графика", open_settings)
 	button(buttons, "Выйти из игры", func(): get_tree().quit())
 	build_settings()
@@ -257,7 +262,7 @@ func build_settings():
 			b.add_to_group("bindings")
 	var opts = HBoxContainer.new()
 	col.add_child(opts)
-	for pair in [["shadows", "Тени"], ["msaa", "Сглаживание"], ["sound", "Звук"]]:
+	for pair in [["shadows", "Тени"], ["msaa", "Сглаживание"], ["sound", "Звук"], ["motion", "Камера FX"]]:
 		var check = CheckBox.new()
 		check.text = pair[1]
 		check.button_pressed = config.get_value("options", pair[0], true)
@@ -393,7 +398,9 @@ func notify(value, duration = 2.3):
 func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 	timer -= dt
 	toast.visible = timer > 0
-	section_title.text = "%02d   %s" % [checkpoint, NAMES[checkpoint]]
+	var campus_start = preload("res://scripts/levels/ascent.gd").NAMES.size()
+	var number = checkpoint - campus_start + 1 if checkpoint >= campus_start else checkpoint
+	section_title.text = "%02d   %s" % [number, NAMES[checkpoint]]
 	var status_text = "СВЯЗКА" if linked else ("ХОСТ" if mode == "host" else "СОЛО")
 	if practice:
 		status_text = "ТРЕНИРОВКА"
@@ -439,7 +446,9 @@ func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 					"Взгляд вверх + %s и %s   /   Подтянитесь и перенесите нижнюю руку"
 					% [keys.lh, keys.rh]
 				)
-	if (p.position.z < 0 and p.position.z > -5) or p.grip.count():
+	if checkpoint >= campus_start:
+		msg = preload("res://scripts/levels/campus.gd").HINTS[checkpoint - campus_start] + "    /    [ ] станция    F4 физика"
+	if (checkpoint == 0 and p.position.z < 0 and p.position.z > -5) or p.grip.count():
 		msg = (
 			"Взгляд вверх + %s и %s   /   Держите %s и перехватывайтесь по одной руке"
 			% [keys.lh, keys.rh, keys.pull]

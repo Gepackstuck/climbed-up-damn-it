@@ -22,7 +22,8 @@ const NAMES = [
 	"Мачты",
 	"Каскад",
 	"Штурм вершины",
-	"Вершина"
+	"Вершина",
+	"Паркур-полоса"
 ]
 const ROCK = "48596c"
 const BRICK = "a5553d"
@@ -43,7 +44,7 @@ func pad(distance, height, w, d, x = 0.0, color = ROCK, h = 0.48):
 	var pos = at(distance, height, x)
 	var obj = c.deck(pos, w, d, h, color)
 	if w > 2 and d > 2:
-		c.arrow(pos)
+		c.arrow(pos, obj)
 	return obj
 
 
@@ -134,6 +135,7 @@ func build(course):
 	rail(6.7, 3.35, 5.6)
 	rail(15.6, 3.22, 5.6)
 	pad(24, 0, 8, 9)
+	c.sweeper(at(26), 3.9)
 	station(31.5, 0)
 	# Split stairs, with two lines that cross on the fourth landing.
 	for i in 7:
@@ -192,7 +194,9 @@ func build(course):
 	# A broken viaduct around a central pier.
 	for i in 8:
 		var x = [0, -2, -4, -4, -2, 1.2, 3.8, 2][i]
-		pad(5 + 4.4 * i, 0.46 * i, 3.4, 3.1, x, BRICK, 4.5)
+		var pier = pad(5 + 4.4 * i, 0.46 * i, 3.4, 3.1, x, BRICK, 4.5)
+		if i in [2, 5]:
+			c.fragile(pier)
 		if i % 2 == 1:
 			var a = at(5 + 4.4 * i, 0.46 * i - 4, x)
 			G.rod(c, a, a - Vector3.UP * 25, 1.05, ROCK)

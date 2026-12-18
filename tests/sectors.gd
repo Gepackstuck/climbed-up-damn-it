@@ -19,6 +19,7 @@ func tick(wish = Vector3.ZERO, bits = 0, aim = 0.0):
 	await physics_frame
 	course.advance(1.0 / 60)
 	p.step(1.0 / 60, [wish, 0.0, bits, aim])
+	course.load_support(p)
 	ticks += 1
 
 
@@ -29,10 +30,13 @@ func aim_at(d, x):
 func go(d, x = 0.0, jump = false):
 	if not ok:
 		return
-	var target = aim_at(d, x)
 	var jumped = false
 	var air = false
 	for i in 200:
+		var target = aim_at(d, x)
+		for mover in course.ascent.movers:
+			if absf(mover[1].z - target.z) < 0.1 and mover[2].x != 0:
+				target.x = mover[0].position.x
 		var delta = target - p.position
 		delta.y = 0
 		var distance = delta.length()
@@ -50,11 +54,12 @@ func go(d, x = 0.0, jump = false):
 			and not jumped
 			and p.is_on_floor()
 			and distance < 5.0
-			and (lateral.length() > 4.45 or distance < 2.8)
+			and (lateral.length() > 4.45 or distance < 2.8
+				or (p.get_platform_velocity().length() > 0.1 and distance < 4.92))
 		):
 			bits = 1
 			jumped = true
-		var rate = 17 if p.is_on_floor() else 9.5
+		var rate = 13 if p.is_on_floor() else 9.5
 		var speed = minf(6, sqrt(2 * rate * maxf(0, distance - 0.05)))
 		if jumped and not air:
 			speed = 6
@@ -119,7 +124,7 @@ func bar(d, chain = false):
 			await tick(Vector3.FORWARD if p.velocity.z < 0 else Vector3.BACK, 6)
 		d = 13.45
 	for i in 90:
-		await tick(Vector3.FORWARD if p.position.z - base.z > -d - 6.0 else Vector3.BACK)
+		await tick(Vector3.FORWARD if p.position.z - base.z > -d - 5.0 else Vector3.BACK)
 		if p.is_on_floor():
 			break
 	print("bar ", id, " ", d, " landed ", p.position - base)
@@ -196,6 +201,11 @@ func start():
 				for i in 7:
 					await go(6.0 + i * 4.8, sin(i * 1.53) * 2.1, true)
 			17:
+				# Time the approach so the crossing platform arrives under the jump.
+				for frame in 150:
+					if absf(sin((course.clock + 1.15) * 1.3)) < 0.1:
+						break
+					await tick()
 				await go(6, 0, true)
 				await go(11, 0, true)
 				await wall(13, 4)

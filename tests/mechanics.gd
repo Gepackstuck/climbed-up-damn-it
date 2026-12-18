@@ -76,6 +76,7 @@ func start():
 	await advance(2, C.USE)
 	check(p.held == course.props[0], "pickup")
 	await advance(1, C.THROW)
+	await physics_frame  # Godot integrates apply_central_impulse on the next step.
 	check(p.held == null and course.props[0].linear_velocity.z < -7, "throw")
 	p.respawn(Vector3(0, 1.3, -3.48))
 	await advance(12)

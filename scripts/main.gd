@@ -7,6 +7,9 @@ const NEUTRAL = [Vector3.ZERO, 0.0, 0]
 @onready var camera = $Camera
 var ui = preload("res://scripts/ui/interface.gd").new()
 var audio = preload("res://scripts/ui/sound.gd").new()
+var dust = CPUParticles3D.new()
+var diagnostics = Label.new()
+var overlay = preload("res://scripts/ui/performance_overlay.gd").new()
 var session = preload("res://scripts/networking/session.gd").new()
 var items = preload("res://scripts/physics/items.gd").new()
 var players = []
@@ -21,6 +24,17 @@ var yaw := 0.0
 var pitch := -0.26
 var view_pitch := -0.26
 var view_distance := 4.42
+var view_lead := Vector3.ZERO
+var view_drop := 0.0
+var view_roll := 0.0
+var view_time := 0.0
+var shake := 0.0
+var clear_distance := 4.42
+var boom = PhysicsShapeQueryParameters3D.new()
+var view_focus := Vector3.ZERO
+var view_focus_ready := false
+var physics_ms := 0.0
+var simulate_ms := 0.0
 var target := []
 var correction := Vector3.ZERO
 var host_info = ""
@@ -31,9 +45,36 @@ var steering: Callable
 
 
 func _ready():
+	boom.shape = SphereShape3D.new()
+	boom.shape.radius = 0.17
+	boom.collision_mask = 1
 	add_child(audio)
+	dust.emitting = false
+	dust.one_shot = true
+	dust.local_coords = false
+	dust.amount = 12
+	dust.lifetime = 0.32
+	dust.explosiveness = 0.86
+	dust.direction = Vector3.UP
+	dust.spread = 65
+	dust.initial_velocity_min = 0.7
+	dust.initial_velocity_max = 2.1
+	dust.mesh = BoxMesh.new()
+	dust.mesh.size = Vector3.ONE * 0.038
+	dust.material_override = StandardMaterial3D.new()
+	dust.material_override.vertex_color_use_as_albedo = true
+	add_child(dust)
+	course.cracked.connect(func(pos):
+		if players.size() > local and players[local].position.distance_to(pos) < 14:
+			audio.play("crack")
+	)
 	add_child(session)
 	add_child(ui)
+	ui.hud.add_child(overlay)
+	ui.hud.add_child(diagnostics)
+	diagnostics.position = Vector2(22, 160)
+	diagnostics.visible = false
+	diagnostics.add_theme_constant_override("outline_size", 5)
 	ui.selected.connect(select)
 	ui.changed.connect(options)
 	session.joined.connect(add_partner)
@@ -58,6 +99,7 @@ func options():
 		Viewport.MSAA_2X if ui.config.get_value("options", "msaa", true) else Viewport.MSAA_DISABLED
 	)
 	audio.enabled = ui.config.get_value("options", "sound", true)
+	audio.wind.stream_paused = not audio.enabled
 
 
 func add_player():
@@ -66,13 +108,26 @@ func add_player():
 	p.get_node("Rig").build("ff652b" if players.is_empty() else "16c9b0")
 	players.append(p)
 	p.grip.grabbed.connect(func(_i): audio.play("grip"))
+	p.stumbled.connect(func(): audio.play("scuff"))
+	p.footstep.connect(func():
+		if players[local] == p:
+			audio.step(p.motion.surface, p.velocity.length())
+			if p.motion.surface in ["snow", "gravel", "wet"]:
+				dust.global_position = p.position + Vector3.UP * 0.08
+				dust.color = Color("ecf6ff") if p.motion.surface == "snow" else (Color("96c9dd") if p.motion.surface == "wet" else Color("ad886a"))
+				dust.restart()
+				dust.emitting = true
+	)
 	p.launched.connect(func(): audio.play("launch"))
 	p.landed.connect(
 		func(speed):
 			if speed > 3:
 				audio.play("land")
+				var strength = clampf((speed - 3.0) / 8.0, 0.0, 1.0)
+				if players[local] == p:
+					shake = maxf(shake, clampf(strength * 0.11, 0.0, 0.11))
 	)
-	p.respawn(course.spawns[checkpoint] + Vector3.RIGHT * (players.size() - 1) * 1.12)
+	p.respawn(course.spawn_at(checkpoint) + Vector3.RIGHT * (players.size() - 1) * 1.12)
 
 
 func add_partner():
@@ -121,9 +176,11 @@ func select(kind, address):
 		return
 	if continuing:
 		kind = "solo"
-	practice = kind == "training"
+	var campus = kind in ["campus", "campus_host"]
+	var parkour = kind == "parkour"
+	practice = kind == "training" or parkour or campus
 	if practice:
-		kind = "solo"
+		kind = "host" if kind == "campus_host" else "solo"
 	elapsed = 0.0
 	session.stop()
 	remove_partner()
@@ -139,7 +196,11 @@ func select(kind, address):
 		if continuing or (kind == "host" and not test_mode)
 		else 0
 	)
-	if practice:
+	if campus:
+		checkpoint = course.spawns.size()
+	elif parkour:
+		checkpoint = course.parkour_stage
+	elif practice:
 		checkpoint = ui.stage.selected
 	won = false
 	for i in course.props.size():
@@ -152,7 +213,8 @@ func select(kind, address):
 		mode = ""
 		ui.show_menu(false, "Не удалось открыть соединение • UDP 28480")
 		return
-	players[0].respawn(course.spawns[checkpoint])
+	course.break_times.fill(-1.0)
+	players[0].respawn(course.spawn_at(checkpoint))
 	yaw = 0
 	pitch = -0.26
 	ui.resume.text = "Продолжить"
@@ -188,6 +250,23 @@ func persist():
 
 
 func _unhandled_input(e):
+	if e is InputEventKey and e.pressed and e.keycode == KEY_F3:
+		overlay.visible = not overlay.visible
+		return
+	if e is InputEventKey and e.pressed and not e.echo and ui.hud.visible:
+		if e.keycode == KEY_F4:
+			diagnostics.visible = not diagnostics.visible
+		if checkpoint >= course.spawns.size() and mode != "client" and e.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+			var change = 1 if e.keycode == KEY_BRACKETRIGHT else -1
+			var first = course.spawns.size()
+			checkpoint = first + posmod(checkpoint - first + change, course.campus.starts.size())
+			for i in players.size():
+				items.release(players[i])
+				players[i].respawn(course.spawn_at(checkpoint) + Vector3.RIGHT * i)
+			yaw = 0
+			pitch = -0.26
+			elapsed = 0
+			ui.notify(course.campus.HINTS[checkpoint - first])
 	if e.is_action_pressed("menu"):
 		if session.pending:
 			disconnected("Подключение отменено")
@@ -213,28 +292,56 @@ func _process(dt):
 	if not ui.hud.visible:
 		return
 	var p = players[local]
+	audio.effort(dt, p)
+	var fx = ui.config.get_value("options", "motion", true)
+	if diagnostics.visible:
+		diagnostics.text = "%s  /  %s  /  %.2f м/с\nОпоры %d   ЦМ %s   Ускорение %s\nКисти %.0f / %.0f Н   Трос %.0f%%" % [
+			p.vault.kind if p.vault.active else p.state, p.motion.surface, p.velocity.length(),
+			p.balance.supports, p.balance.mass_offset.snapped(Vector3.ONE * 0.01), p.motion.drive.snapped(Vector3.ONE * 0.1),
+			p.grip.loads[0]*p.cfg.body_mass, p.grip.loads[1]*p.cfg.body_mass, link.tension*100 if link else 0]
 	var look = Input.get_vector("look_l", "look_r", "look_u", "look_d")
 	yaw = wrapf(yaw - look.x * dt * 2.7, -PI, PI)
 	pitch = clampf(pitch - look.y * dt * 2.1, -1.23, 0.96)
-	var pivot = p.position + Vector3.UP * 1.23
+	var horizontal = p.velocity.slide(Vector3.UP)
+	var speed_ratio = smoothstep(1.0, 10.0, horizontal.length())
+	var lead = horizontal.limit_length(9) * (0.025 if p.grip.count() else 0.071)
+	view_lead = view_lead.lerp(lead, 1 - exp(-dt * 5.5))
+	var sink = p.balance.compression * 0.52 + (0.36 if p.motion.slide_time > 0 else 0.0)
+	view_drop = lerpf(view_drop, sink, 1 - exp(-dt * 12))
+	var origin = p.get_global_transform_interpolated().origin + p.step_lag
+	if p.vault.active:
+		origin.y -= p.vault.center_drop * 0.65
+	var focus = origin + Vector3.UP * (1.23 - view_drop)
+	if not view_focus_ready or view_focus.distance_to(focus) > 3.5:
+		view_focus = focus
+		view_focus_ready = true
+	else:
+		view_focus = view_focus.lerp(focus, 1 - exp(-dt * 26.0))
+	var pivot = view_focus + view_lead if fx else origin + Vector3.UP * 1.23
 	var viewing_pitch = clampf(pitch, -0.65, 0.27) if p.grip.count() else pitch
 	view_pitch = lerpf(view_pitch, viewing_pitch, 1 - exp(-dt * 23))
 	var airborne = p.grip.on_bar or p.motion.flight > 0
-	camera.fov = lerpf(camera.fov, 76.0 if airborne else 69.0, 1 - exp(-dt * 6))
-	view_distance = lerpf(view_distance, 5.25 if airborne else 4.42, 1 - exp(-dt * 7))
+	camera.fov = lerpf(camera.fov, (76.0 if airborne else 68.0 + speed_ratio * 5.0) if fx else 68.0, 1 - exp(-dt * 6))
+	view_distance = lerpf(view_distance, (5.25 if airborne else 4.25 + speed_ratio * 0.48) if fx else 4.25, 1 - exp(-dt * 7))
 	var offset = Basis.from_euler(Vector3(view_pitch, yaw, 0)) * Vector3.BACK * view_distance
-	var hit = get_world_3d().direct_space_state.intersect_ray(
-		PhysicsRayQueryParameters3D.create(pivot, pivot + offset, 1)
-	)
-	if hit:
-		offset = offset.normalized() * maxf(0.16, pivot.distance_to(hit.position) - 0.2)
-	camera.position = pivot + offset
-	camera.rotation = Vector3(view_pitch, yaw, 0)
+	# Sweep the lens volume so that corners cannot clip the near plane.
+	boom.transform = Transform3D(Basis.IDENTITY, pivot)
+	boom.motion = offset
+	var travel = get_world_3d().direct_space_state.cast_motion(boom)
+	var limit = maxf(0.16, view_distance * travel[0])
+	clear_distance = minf(limit, lerpf(clear_distance, limit, 1 - exp(-dt * 9)))
+	view_time += dt
+	shake = lerpf(shake, 0.0, 1 - exp(-dt * 8.5))
+	view_roll = lerpf(view_roll, clampf(-p.motion.yaw_speed * 0.011, -0.045, 0.045), 1 - exp(-dt * 8))
+	var tremor = Vector3(sin(view_time * 61.0), cos(view_time * 47.0), 0) * (shake if fx else 0)
+	camera.position = pivot + offset.normalized() * clear_distance + tremor * 0.55
+	camera.rotation = Vector3(view_pitch + tremor.y * 0.9, yaw + tremor.x * 0.45, view_roll if fx else 0.0)
 	ui.update(p, checkpoint, mode, link != null, won, dt, elapsed, practice)
 
 
 func receive(frame):
 	var first = target.is_empty()
+	course.break_times.assign(frame[8])
 	target = frame
 	var mine = frame[1][1]
 	var p = players[1]
@@ -284,6 +391,11 @@ func predict(dt, input):
 	other.grip.axis = state[13]
 	other.grip.effort = state[14]
 	other.grip.pump = state[15]
+	other.balance.sway = state[16]
+	other.motion.roll_time = state[17]
+	other.vault.restore(state[18])
+	other.buttons = state[19]
+	other.tumble = state[7]
 	course.clock = lerpf(course.clock, target[3], 0.12)
 	for i in course.props.size():
 		var obj = course.props[i]
@@ -305,19 +417,22 @@ func simulate(dt, input):
 		var p = players[i]
 		var grounded = p.is_on_floor()
 		p.step(dt, inputs[i])
+		course.load_support(p)
 		if grounded and p.velocity.y > 5:
 			audio.play("jump")
 		items.update(p, course)
-		if p.position.y < course.spawns[checkpoint].y - 10 or p.pressed & C.RESET:
+		if p.position.y < course.spawn_at(checkpoint).y - 10 or p.pressed & C.RESET:
 			items.release(p)
-			var at = course.spawns[checkpoint] + Vector3.RIGHT * i
+			if checkpoint >= course.spawns.size():
+				elapsed = 0
+			var at = course.spawn_at(checkpoint) + Vector3.RIGHT * i
 			if link and at.distance_to(players[1 - i].position) > p.cfg.limit:
 				var buddy = players[1 - i]
 				if buddy.is_on_floor():
 					at = buddy.position + Vector3.RIGHT * (2 * i - 1)
 				else:
 					items.release(buddy)
-					buddy.respawn(course.spawns[checkpoint] + Vector3.RIGHT * (1 - i))
+					buddy.respawn(course.spawn_at(checkpoint) + Vector3.RIGHT * (1 - i))
 			var counters = [p.motion.flips, p.motion.launches]
 			p.respawn(at)
 			p.motion.flips = counters[0]
@@ -325,7 +440,18 @@ func simulate(dt, input):
 			if i == local:
 				yaw = 0
 				pitch = -0.26
-		if p.is_on_floor() and p.position.y >= 3.9:
+		if checkpoint >= course.spawns.size() and p.is_on_floor():
+			var delta = p.position - course.campus.BASE
+			var lane = roundi(delta.x / course.campus.SPAN)
+			if absf(delta.z) < 2 and lane >= 0 and lane < course.campus.starts.size() and absf(delta.x - lane * course.campus.SPAN) < 2:
+				checkpoint = course.spawns.size() + lane
+			if delta.z < -47 and delta.z > -49 and not p.has_meta("finished_lane"):
+				p.set_meta("finished_lane", true)
+				ui.notify("Финиш  •  %.2f с    [ / ] следующая станция" % elapsed)
+			elif delta.z > -3:
+				if p.has_meta("finished_lane"):
+					p.remove_meta("finished_lane")
+		elif p.is_on_floor() and p.position.y >= 3.9:
 			for j in range(checkpoint + 1, course.spawns.size()):
 				if p.position.distance_to(course.spawns[j]) < 3.35:
 					checkpoint = j
@@ -341,7 +467,7 @@ func simulate(dt, input):
 	if (
 		not won
 		and players.all(
-			func(p): return p.position.distance_to(course.spawns.back()) < 3.45 and p.is_on_floor()
+			func(p): return p.position.distance_to(course.finish_spawn) < 3.45 and p.is_on_floor()
 		)
 	):
 		won = true
@@ -352,6 +478,7 @@ func simulate(dt, input):
 
 
 func _physics_process(dt):
+	var tick_start = Time.get_ticks_usec()
 	tick += 1
 	if mode == "" or (mode == "solo" and not ui.hud.visible):
 		return
@@ -370,9 +497,16 @@ func _physics_process(dt):
 	)
 	if steering.is_valid():
 		input = steering.call()
+	var sim_start = Time.get_ticks_usec()
 	if mode == "client":
 		predict(dt, input)
 	else:
 		simulate(dt, input)
+	var sim_end = Time.get_ticks_usec()
 	if link:
 		link.draw_link(players[0], players[1])
+	var tick_end = Time.get_ticks_usec()
+	physics_ms = lerpf(physics_ms, (tick_end - tick_start) / 1000.0, 0.25)
+	simulate_ms = lerpf(simulate_ms, (sim_end - sim_start) / 1000.0, 0.25)
+	overlay.physics_ms = physics_ms
+	overlay.simulate_ms = simulate_ms

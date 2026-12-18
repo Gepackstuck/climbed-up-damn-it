@@ -1,5 +1,6 @@
 extends Node
 
+const C = preload("res://scripts/player/controls.gd")
 const PORT = 28480
 signal joined
 signal lost(reason)
@@ -13,6 +14,8 @@ var sequence := 0
 var ack := 0
 var history = {}
 var edges := 0
+var last_jump := 0
+var previous_bits := 0
 
 
 func _ready():
@@ -60,6 +63,8 @@ func stop():
 	ack = 0
 	edges = 0
 	sequence = 0
+	last_jump = 0
+	previous_bits = 0
 	history.clear()
 	command = [Vector3.ZERO, 0.0, 0, 0.0]
 
@@ -70,17 +75,23 @@ func send_input(input, pos):
 	sequence += 1
 	history[sequence] = pos
 	history.erase(sequence - 120)
-	control.rpc_id(1, sequence, input[0], input[1], input[2], input[3] if input.size() > 3 else 0.0)
+	# Repeat the press timestamp so one lost packet cannot swallow a short jump.
+	if input[2] & C.JUMP and not previous_bits & C.JUMP:
+		last_jump = sequence
+	previous_bits = input[2]
+	control.rpc_id(1, sequence, input[0], input[1], input[2], input[3] if input.size() > 3 else 0.0, last_jump)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
-func control(seq: int, move: Vector3, yaw: float, bits: int, pitch: float):
+func control(seq: int, move: Vector3, yaw: float, bits: int, pitch: float, jump_seq: int):
 	if multiplayer.get_remote_sender_id() != guest or guest == 0 or seq <= ack:
 		return
 	if not is_finite(pitch) or absf(pitch) > 1.3:
 		return
 	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 2047:
 		return
+	if jump_seq > ack and jump_seq <= seq and seq - jump_seq <= 6:
+		edges |= C.JUMP
 	ack = seq
 	age = 0
 	edges |= bits & ~command[2]
@@ -116,14 +127,18 @@ func publish(players, course, link, checkpoint, won, elapsed):
 				p.grip.on_bar,
 				p.grip.axis,
 				p.grip.effort,
-				p.grip.pump
+				p.grip.pump,
+				p.balance.sway,
+				p.motion.roll_time,
+				p.vault.snapshot(),
+				p.buttons
 			]
 		)
 	var props = []
 	for obj in course.props:
 		props.append(obj.transform)
 	snapshot.rpc_id(
-		guest, [ack, states, props, course.clock, link.tension, checkpoint, won, elapsed]
+		guest, [ack, states, props, course.clock, link.tension, checkpoint, won, elapsed, course.break_times]
 	)
 
 

@@ -24,6 +24,7 @@ func _physics_process(dt):
 	tick += 1
 	course.advance(dt)
 	p.step(dt, pilot.opening(p))
+	course.load_support(p)
 	if tick % 30 == 0:
 		print(tick, " ", p.position, " ", p.state)
 	if p.position.z < -34 and p.is_on_floor() and p.position.y >= 6:

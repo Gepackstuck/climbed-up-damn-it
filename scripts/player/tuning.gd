@@ -3,8 +3,8 @@ extends Resource
 @export var walk := 3.0
 @export var run := 6.0
 @export var accel := 18.0
-@export var brake := 20.0
-@export var air_control := 0.62
+@export var brake := 16.8
+@export var air_control := 0.42
 @export var gravity := 19.0
 @export var jump := 8.3
 @export var grace := 0.12
@@ -25,3 +25,7 @@ extends Resource
 @export var launch := 4.8
 @export var launch_lift := 6.7
 @export var muscle := 1.0
+@export var body_mass := 72.0
+@export var traction_rise := 190.0
+@export var turn_rate := 7.8
+@export var carry_force := 430.0
