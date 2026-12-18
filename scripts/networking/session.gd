@@ -1,0 +1,129 @@
+extends Node
+
+const PORT = 28480
+signal joined
+signal lost(reason)
+signal received(frame)
+var peer: ENetMultiplayerPeer
+var guest := 0
+var command = [Vector3.ZERO, 0.0, 0, 0.0]
+var age := 0.0
+var pending := false
+var sequence := 0
+var ack := 0
+var history = {}
+var edges := 0
+
+
+func _ready():
+	multiplayer.peer_connected.connect(
+		func(id):
+			if multiplayer.is_server():
+				guest = id
+				joined.emit()
+	)
+	multiplayer.peer_disconnected.connect(
+		func(id):
+			if guest == id:
+				guest = 0
+				command = [Vector3.ZERO, 0.0, 0, 0.0]
+				ack = 0
+				edges = 0
+				lost.emit("Напарник вышел")
+	)
+	multiplayer.connection_failed.connect(
+		func(): lost.emit("Нет ответа от хоста • проверьте IP и UDP 28480")
+	)
+	multiplayer.server_disconnected.connect(func(): lost.emit("Хост отключился"))
+
+
+func start(address = ""):
+	stop()
+	peer = ENetMultiplayerPeer.new()
+	var result = peer.create_server(PORT, 1) if address == "" else peer.create_client(address, PORT)
+	if result != OK:
+		peer = null
+		return false
+	multiplayer.multiplayer_peer = peer
+	pending = address != ""
+	age = 0
+	return true
+
+
+func stop():
+	if peer:
+		peer.close()
+		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	peer = null
+	pending = false
+	guest = 0
+	ack = 0
+	edges = 0
+	sequence = 0
+	history.clear()
+	command = [Vector3.ZERO, 0.0, 0, 0.0]
+
+
+func send_input(input, pos):
+	if not peer or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	sequence += 1
+	history[sequence] = pos
+	history.erase(sequence - 120)
+	control.rpc_id(1, sequence, input[0], input[1], input[2], input[3] if input.size() > 3 else 0.0)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func control(seq: int, move: Vector3, yaw: float, bits: int, pitch: float):
+	if multiplayer.get_remote_sender_id() != guest or guest == 0 or seq <= ack:
+		return
+	if not is_finite(pitch) or absf(pitch) > 1.3:
+		return
+	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 2047:
+		return
+	ack = seq
+	age = 0
+	edges |= bits & ~command[2]
+	command = [Vector3(move.x, 0, move.z).limit_length(1), yaw, bits, pitch]
+
+
+func consume(dt):
+	age += dt
+	if age > 0.35:
+		command = [Vector3.ZERO, 0.0, 0, 0.0]
+	var result = [command[0], command[1], command[2] | edges, command[3]]
+	edges = 0
+	return result
+
+
+func publish(players, course, link, checkpoint, won):
+	var states = []
+	for p in players:
+		states.append(
+			[
+				p.position,
+				p.velocity,
+				p.facing,
+				p.roll,
+				p.state,
+				p.grip.points,
+				p.grip.stamina,
+				p.tumble,
+				p.tied or p.held != null,
+				p.held != null,
+				p.previous,
+				p.aim
+			]
+		)
+	var props = []
+	for obj in course.props:
+		props.append(obj.transform)
+	snapshot.rpc_id(guest, [ack, states, props, course.clock, link.tension, checkpoint, won])
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func snapshot(frame: Array):
+	if multiplayer.is_server():
+		return
+	pending = false
+	received.emit(frame)

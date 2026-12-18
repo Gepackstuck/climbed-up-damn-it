@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/player/player.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/player/rig.gd" id="2"]
+[sub_resource type="CapsuleShape3D" id="body"]
+radius = 0.34
+height = 1.76
+[node name="Player" type="CharacterBody3D"]
+script = ExtResource("1")
+collision_layer = 2
+collision_mask = 7
+floor_snap_length = 0.15
+[node name="Hull" type="CollisionShape3D" parent="."]
+position = Vector3(0,0.88,0)
+shape = SubResource("body")
+[node name="Rig" type="Node3D" parent="."]
+position = Vector3(0,0.94,0)
+script = ExtResource("2")
