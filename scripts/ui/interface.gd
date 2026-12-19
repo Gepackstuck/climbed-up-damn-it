@@ -507,7 +507,7 @@ func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 	elif p.motion.flight > 0 or (p.state == "air" and absf(p.roll) > 0.26):
 		msg = "%s   Сальто   /   Отпустите до приземления, чтобы выпрямиться" % keys.tuck
 	if p.grip.resting and p.grip.stamina < 1:
-		msg = "Восстановление   %d%%    /    Shift — продолжить подъём" % roundi(p.grip.stamina*100)
+		msg = "Восстановление   %d%%    /    %s — продолжить подъём" % [roundi(p.grip.stamina*100),keys.pull]
 	elif p.grip.stamina < 0.24 and p.grip.count() and not p.grip.on_bar:
 		msg = "Хват слабеет   /   Повисните на двух руках без подтягивания"
 	if linked and not p.grip.count():

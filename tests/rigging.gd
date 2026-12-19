@@ -37,6 +37,15 @@ func start():
 	check(rope.points.size() == 19 and rope.points[9].y < 4.6, "rope sag", rope.points[9].y)
 	check(rope.grips.size() == 17 and rope.grips[0].is_in_group("rope_grip"), "rope grips", rope.grips.size())
 	check(not rope.broken and rope.tension < rope.strength, "slack tension", rope.tension)
+	var guide = anchor(Vector3(2,7,-10))
+	rope.bends.append([guide,Vector3.ZERO,guide.position,true])
+	a.position.x -= 6
+	rope.rest = 12
+	rope.tick(1.0/60)
+	check(rope.route.has(guide.position) and not rope.broken,"guide survives reattachment")
+	a.position.x += 6
+	rope.bind(a,a.position,b,b.position)
+	rope.tick(1.0/60)
 	var x = anchor(Vector3(0, 5, -20))
 	var y = anchor(Vector3(10, 5, -20))
 	var taut = preload("res://scripts/physics/rope.gd").new()
@@ -75,7 +84,7 @@ func start():
 	two.respawn(Vector3(0, 2, -4))
 	link.solve([one, two], [[Vector3.ZERO, 0, 0, 0], [Vector3.ZERO, 0, 0, 0]], 1.0 / 60.0)
 	check(link.cable.route.size() >= 2 and link.cable.points.size() == 19, "link cable", link.cable.points.size())
-	for node in [p, one, two, link, rope, taut, wrapped, x, y, left, right, a, b, course]:
+	for node in [p, one, two, link, guide, rope, taut, wrapped, x, y, left, right, a, b, course]:
 		node.free()
 	var rigging = preload("res://scripts/physics/rigging.gd").new()
 	var game = preload("res://scenes/levels/movement_test.tscn").instantiate()

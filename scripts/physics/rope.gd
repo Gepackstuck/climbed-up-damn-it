@@ -27,6 +27,12 @@ func _ready():
 
 
 func bind(a,at,b,to):
+	for grip in grips:
+		grip.free()
+	grips.clear()
+	broken = false
+	fatigue = 0.0
+	tension = 0.0
 	hooks = [[a,a.to_local(at)],[b,b.to_local(to)]]
 	ray.exclude = [a.get_rid(),b.get_rid()]
 	for i in range(1,N):
@@ -37,9 +43,9 @@ func bind(a,at,b,to):
 	reset(at,to)
 
 
-func reset(a,b):
+func reset(a,b,preserve_guides = false):
 	points.clear()
-	bends.clear()
+	bends = bends.filter(func(bend): return bend[3]) if preserve_guides else []
 	for i in N+1:
 		points.append(a.lerp(b,float(i)/N))
 	old = points.duplicate()
@@ -105,7 +111,7 @@ func path(space,a,b):
 
 func integrate(a,b,dt):
 	if points.is_empty() or points[0].distance_to(a)>5 or points[N].distance_to(b)>5:
-		reset(a,b)
+		reset(a,b,true)
 	var space = get_world_3d().direct_space_state
 	var length = path(space,a,b)
 	var pins = {0:a,N:b}
@@ -175,6 +181,16 @@ func tick(dt):
 		var obj = hooks[i][0]
 		if obj is CharacterBody3D or obj is RigidBody3D:
 			speed -= dirs[i].dot(obj.velocity if obj is CharacterBody3D else obj.linear_velocity)
+	var reactions = []
+	for i in bends.size():
+		var anchor = bends[i]
+		var obj = anchor[0]
+		if obj is RigidBody3D:
+			var at = anchor[2]
+			var offset = at-obj.global_position
+			var pull = at.direction_to(route[i])+at.direction_to(route[i+2])
+			speed -= pull.dot(obj.linear_velocity+obj.angular_velocity.cross(offset))
+			reactions.append([obj,pull,offset])
 	tension = maxf(0,stiffness*stretch+speed*190) if stretch>0 else 0.0
 	fatigue = maxf(0,fatigue+dt*(tension/strength-0.8))
 	if tension>strength*1.65 or fatigue>0.32:
@@ -187,4 +203,7 @@ func tick(dt):
 			obj.force += force/obj.cfg.body_mass
 		elif obj is RigidBody3D:
 			obj.apply_force(force.limit_length(obj.mass*110),obj.global_basis*hooks[i][1])
+	for reaction in reactions:
+		var obj = reaction[0]
+		obj.apply_force((reaction[1]*tension).limit_length(obj.mass*110),reaction[2])
 	draw(tension/strength)

@@ -7,6 +7,7 @@ const TYPES = [
 ]
 var damage = {}
 var previous = {}
+var impact_speed = {}
 var origin
 
 
@@ -31,13 +32,21 @@ func advance(c,loads,dt):
 		return
 	for obj in c.props:
 		var delta = obj.position-origin
-		if absf(delta.x)>10 or absf(delta.z+1.72)>2.6 or delta.y< -0.05 or delta.y>1.3 or obj.is_in_group("carried"):
+		var key = obj.get_instance_id()
+		if absf(delta.x)>14 or absf(delta.z+1.72)>6 or absf(delta.y)>6 or obj.is_in_group("carried"):
+			impact_speed.erase(key)
 			continue
-		var cell = roundi(delta.x/3.3+2.5)*3+roundi(-delta.z/1.72)
-		if cell<0 or cell>=damage.size():
-			continue
-		var id = damage.keys()[cell]
-		loads[id] = loads.get(id,0.0)+obj.mass*(1+maxf(0,-obj.linear_velocity.y))
+		if not obj.contact_monitor:
+			obj.max_contacts_reported = 12
+			obj.contact_monitor = true
+		var speed = impact_speed.get(key,0.0)
+		impact_speed[key] = maxf(0,-obj.linear_velocity.y)
+		var contacts = []
+		for support in obj.get_colliding_bodies():
+			if support.has_meta("material_id") and support.collision_layer and obj.position.y>support.position.y:
+				contacts.append(support.get_meta("fragile"))
+		for id in contacts:
+			loads[id] = loads.get(id,0.0)+obj.mass*(1+speed)/contacts.size()
 	for id in damage:
 		var body = c.supports[id][0]
 		var t = TYPES[body.get_meta("material_id")]

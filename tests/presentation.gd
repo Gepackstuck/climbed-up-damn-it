@@ -38,6 +38,12 @@ func start():
 	press(KEY_V)
 	await run(2)
 	check(director.mode == 1 and not p.get_node("Rig").suit.head.visible, "first person", director.mode)
+	var angles = Vector2(game.pitch,game.yaw)
+	press(KEY_F9)
+	check(game.camera.position.distance_to(p.position+Vector3.UP*1.35)>1,"photo clears head")
+	game.yaw += 0.6
+	press(KEY_ESCAPE)
+	check(Vector2(game.pitch,game.yaw).is_equal_approx(angles) and not p.get_node("Rig").suit.head.visible,"restore first person")
 	press(KEY_V)
 	press(KEY_V)
 	await run(2)

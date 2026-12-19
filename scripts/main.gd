@@ -262,6 +262,7 @@ func select(kind, address):
 	for id in course.district.lab.damage:
 		course.district.lab.damage[id] = 0.0
 	course.district.lab.previous.clear()
+	course.district.lab.impact_speed.clear()
 	players[0].respawn(course.spawn_at(checkpoint))
 	yaw = 0
 	pitch = -0.26
@@ -374,7 +375,7 @@ func _process(dt):
 		view_focus_ready = true
 	else:
 		view_focus = view_focus.lerp(focus, 1 - exp(-dt * 26.0))
-	var pivot = view_focus + view_lead if fx else origin + Vector3.UP * 1.23
+	var pivot = view_focus + view_lead if fx else focus
 	var viewing_pitch = clampf(pitch, -0.65, 0.27) if p.grip.count() else pitch
 	view_pitch = lerpf(view_pitch, viewing_pitch, 1 - exp(-dt * 23))
 	var airborne = p.grip.on_bar or p.motion.flight > 0

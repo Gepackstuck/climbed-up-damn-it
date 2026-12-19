@@ -30,6 +30,19 @@ func start():
 	for id in lab.damage:
 		var body = game.course.supports[id][0]
 		ids[body.get_meta("material_id")] = id
+	var steel = game.course.supports[ids[4]][0]
+	var crate = d.spawn(steel.position+Vector3.UP*1.2,0)
+	crate.gravity_scale = 0
+	for frame in 6:
+		await physics_frame
+	check(lab.damage[ids[4]]==0,"no damage before contact")
+	crate.gravity_scale = 1
+	for frame in 45:
+		await physics_frame
+	check(lab.previous[ids[4]]>0,"resting crate loads steel")
+	crate.position += Vector3.RIGHT*20
+	for frame in 5:
+		await physics_frame
 	var dt = 1.0 / 60.0
 	for frame in 30:
 		game.course.clock += dt

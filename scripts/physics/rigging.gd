@@ -48,7 +48,9 @@ func tick(g,p,dt):
 			if pending==KEY_J:
 				cable.hooks[0] = [hit.collider,hit.collider.to_local(point)]
 				cable.ray.exclude = [hit.collider.get_rid(),cable.hooks[1][0].get_rid()]
-				cable.rest = point.distance_to(cable.hooks[1][0].to_global(cable.hooks[1][1]))+0.2
+				var far = cable.hooks[1][0].to_global(cable.hooks[1][1])
+				cable.reset(point,far,true)
+				cable.rest = cable.path(g.get_world_3d().direct_space_state,point,far)+0.2
 			elif pending==KEY_H and cable.bends.size()<5:
 				cable.bends.push_front([hit.collider,hit.collider.to_local(point),point,true])
 				cable.rest = cable.path(g.get_world_3d().direct_space_state,cable.hooks[0][0].to_global(cable.hooks[0][1]),cable.hooks[1][0].to_global(cable.hooks[1][1]))+0.25

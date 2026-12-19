@@ -11,6 +11,7 @@ var playback = false
 var photo = false
 var pos = 0.0
 var saved = []
+var saved_angles = Vector2.ZERO
 var saved_camera
 var nodes = []
 var actor
@@ -59,6 +60,9 @@ func stop(g):
 	photo = false
 	playback = false
 	g.camera.transform = saved_camera
+	g.pitch = saved_angles.x
+	g.yaw = saved_angles.y
+	target(g)
 	g.players[0].get_node("Rig").set_physics_process(true)
 	PhysicsServer3D.set_active(true)
 	for pair in hud_state:
@@ -92,6 +96,15 @@ func handle(g,e):
 			photo = key==KEY_F9
 			playback = not photo
 			saved_camera = g.camera.transform
+			saved_angles = Vector2(g.pitch,g.yaw)
+			if photo:
+				g.pitch = g.camera.rotation.x
+				g.yaw = g.camera.rotation.y
+				if mode in [1,5]:
+					var pivot = g.players[0].position+Vector3.UP*1.35
+					g.boom.transform = Transform3D(Basis.IDENTITY,pivot)
+					g.boom.motion = g.camera.basis.z*distance
+					g.camera.position = pivot+g.boom.motion*g.get_world_3d().direct_space_state.cast_motion(g.boom)[0]
 			g.players[0].get_node("Rig").suit.head.show()
 			g.players[0].get_node("Rig").set_physics_process(false)
 			PhysicsServer3D.set_active(false)
