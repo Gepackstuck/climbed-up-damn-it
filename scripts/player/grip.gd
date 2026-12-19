@@ -16,6 +16,7 @@ var reach_timing = [0.0, 0.0]
 var normals = [Vector3.UP, Vector3.UP]
 var climb_drive := 0.0
 var normal := Vector3.ZERO
+var resting = false
 var stamina := 1.0
 var cooldown := 0.0
 var mantle := 0.0
@@ -69,6 +70,7 @@ func drop(i):
 
 
 func clear(delay = 0.0):
+	resting = false
 	drop(0)
 	drop(1)
 	cooldown = delay
@@ -123,6 +125,22 @@ func probe(p, i, forward, wish):
 		if shoulder.length_squared() > 0.01 and not skeleton.fresh:
 			start = shoulder
 	if not count() or on_bar:
+		var nearest
+		var distance = p.cfg.reach
+		var aim_at = start+Vector3.UP*clampf(p.aim+0.38,0,0.7)+forward*0.36
+		for knot in p.get_tree().get_nodes_in_group("rope_grip"):
+			var at = knot.global_position
+			if at.distance_to(start)>p.cfg.reach or at.y<start.y-0.18 or at.distance_to(aim_at)>=distance:
+				continue
+			if count() and surfaces[1-i].get_parent()!=knot.get_parent():
+				continue
+			if not ray(p,start,at).is_empty():
+				continue
+			nearest = knot
+			distance = at.distance_to(aim_at)
+		if nearest:
+			attach(i,nearest,nearest.global_position,Vector3.DOWN,true)
+			return
 		for bar in p.get_tree().get_nodes_in_group("bar"):
 			if absf(bar.global_position.z - start.z) > 1.05:
 				continue
@@ -191,6 +209,7 @@ func midpoint():
 
 
 func update(p, dt, buttons, wish, forward):
+	resting = false
 	cooldown -= dt
 	blocked &= buttons
 	if buttons & C.RELEASE:
@@ -198,10 +217,10 @@ func update(p, dt, buttons, wish, forward):
 		blocked = buttons & (C.LEFT | C.RIGHT)
 	for i in 2:
 		if points[i] == null:
-			var recovery = 0.16 if buttons & C.PUSH else 0.075
+			var recovery = 1.2 if p.is_on_floor() else (0.9 if buttons & C.WALK else 0.55)
 			fatigue[i] = fatigue[i].move_toward(Vector3.ZERO,dt*recovery)
 			strain[i] = maxf(0, strain[i] - dt * 0.85)
-		elif surfaces[i] is PhysicsBody3D and not surfaces[i].collision_layer:
+		elif not is_instance_valid(surfaces[i]) or (surfaces[i] is PhysicsBody3D and not surfaces[i].collision_layer):
 			drop(i)
 			mantle = 0
 	if mantle > 0:
@@ -232,12 +251,20 @@ func update(p, dt, buttons, wish, forward):
 	var legs = int(footholds[0] != null) + int(footholds[1] != null)
 	var load = 1.35 if count() == 1 else (-0.12 if effort < 0.08 and not on_bar else 0.19)
 	load += effort * (0.72 - legs * 0.20) + maxf(0, tension - 32) * 0.013
+	var stance = p.get_node("Rig").feet
+	for i in 2:
+		if not on_bar and stance.wall[i]!=null and stance.manual_time[i]>0 and stance.climb_timing[i]<=0:
+			load -= effort*[0.02,0.065,0.10][stance.placement[i]]
 	if p.is_on_floor() and pull < 0.1:
 		load = -1.9
 	for obj in surfaces:
 		if obj and obj.is_in_group("slippery"):
 			load += 1.8
-	stamina = clampf(stamina - dt * p.cfg.grip_cost * load, 0, 1)
+	resting = count()==2 and not on_bar and pull<0.08 and tension<45 and not surfaces.any(func(s): return s and s.is_in_group("slippery"))
+	if resting:
+		stamina = minf(1,stamina+dt*p.cfg.hang_recovery)
+	else:
+		stamina = clampf(stamina - dt * p.cfg.grip_cost * load, 0, 1)
 	if stamina <= 0:
 		p.fall(0.47)
 		return false
@@ -256,7 +283,7 @@ func update(p, dt, buttons, wish, forward):
 			quality *= 1 - 0.18 * absf(wrist.dot(normal.cross(Vector3.UP)))
 		var intensity = clampf(loads[i]/p.cfg.gravity,0,2.4)
 		var exertion = Vector3(intensity/quality, intensity*(0.6+effort),effort*(1.3-0.2*legs))
-		var rest = 0.021 if not on_bar and effort<0.08 and count()==2 else 0.0
+		var rest = p.cfg.arm_recovery if resting else 0.0
 		fatigue[i] = (fatigue[i]+dt*(exertion*0.026-Vector3.ONE*rest)).clamp(Vector3.ZERO,Vector3.ONE)
 		var exhausted = maxf(fatigue[i].x,maxf(fatigue[i].y,fatigue[i].z))
 		quality *= 1.0-0.4*smoothstep(0.6,1,exhausted)
@@ -315,6 +342,14 @@ func mantle_step(p, dt, buttons):
 func pendulum(p, dt, wish):
 	var center = midpoint()
 	pump = wish.dot(Vector3.FORWARD)
+	for obj in surfaces:
+		if obj and obj.is_in_group("rope_grip"):
+			var rope = obj.get_parent()
+			var idx = rope.grips.find(obj)+1
+			rope.points[idx] += Vector3.DOWN*minf(0.055,dt*dt*p.cfg.body_mass*1.6/count())
+			for hook in rope.hooks:
+				if hook[0] is RigidBody3D:
+					hook[0].apply_central_force(Vector3.DOWN*p.cfg.body_mass*4.905/count())
 	var radius = 1.25 - effort * 0.32
 	if p.buttons & C.TUCK:
 		radius = 0.84

@@ -11,6 +11,8 @@ const ROOTS = [3, 6, 9, 12]
 const WEIGHTS = [
 	0.13, 0.10, 0.32, 0.46, 0.7, 1.0, 0.46, 0.7, 1.0, 0.36, 0.55, 0.85, 0.36, 0.55, 0.85
 ]
+var spine = [Vector3.ZERO,Vector3.ZERO]
+var spine_old = spine.duplicate()
 var pos = []
 var old = []
 var goals = []
@@ -169,11 +171,19 @@ func step(p, dt):
 						preferred_perp.normalized() * maxf(perp.length(), 0.04) - perp
 					) * 0.55
 		# Keep the head above the shoulders and prevent limbs folding into the torso.
-		for pair in [[0, 2, 0.62], [1, 5, 0.245], [1, 8, 0.245], [10, 13, 0.19], [11, 14, 0.19]]:
+		for pair in [[2,5,0.18],[2,8,0.18],[4,7,0.16],[4,10,0.15],[7,13,0.15],[0,4,0.2],[0,7,0.2],[0, 2, 0.62], [1, 5, 0.245], [1, 8, 0.245], [10, 13, 0.19], [11, 14, 0.19]]:
 			if pos[pair[0]].distance_to(pos[pair[1]]) < pair[2]:
 				constrain(pair[0], pair[1], pair[2])
 		if it == 2 or it == 5:
 			contacts(p, dt, it == 5)
+	for i in 2:
+		var target_pos = pos[0].lerp(pos[1],(i+1)/3.0)
+		var speed = Vector3.ZERO if reset else (spine[i]-spine_old[i]-travel)*0.72
+		spine_old[i] = target_pos if reset else spine[i]
+		var flex = Vector3.ZERO if reset else (spine[i]+travel+speed-target_pos).limit_length(0.085)
+		spine[i] = target_pos+flex*(1.0-strength*0.28)
+		var center = pos[0] if not i else pos[1]
+		pos[i] = center+flex*0.038
 	feedback = (reaction + (pos[1] - goals[1]) * 34 + (pos[0] - goals[0]) * 26).limit_length(9)
 
 

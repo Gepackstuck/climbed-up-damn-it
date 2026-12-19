@@ -214,6 +214,8 @@ func _physics_process(dt):
 	var preparing = p.is_on_floor() and p.buttons & C.WALK and speed < 3.5
 	if preparing:
 		compression += 0.11
+	if p.posture:
+		compression = [0,0.41,0.38,0.63][p.posture]
 	if p.motion.slide_time > 0:
 		compression = 0.53
 	crouch = move_toward(crouch, 0.63 if falling and p.is_on_floor() else compression, dt * 4.6)
@@ -232,9 +234,13 @@ func _physics_process(dt):
 	var vault_roll = p.vault.pose_roll if vaulting else 0.0
 	if vaulting:
 		center.y -= p.vault.center_drop
+	if p.posture>=2:
+		center.y = p.position.y+(0.56 if p.posture==2 else 0.315)+0.024*sin(feet.clock*9)
 	var shoulder_roll = smoothstep(0, 1, 1 - p.motion.roll_time / 0.46) if p.motion.roll_time > 0 else 0.0
 	var body_pitch = vault_pitch if vaulting else lean.x
 	var body_roll = vault_roll if vaulting else lean.z + p.motion.bank
+	if p.posture:
+		body_pitch = [0,-0.46,-1.23,-1.50][p.posture]
 	var spin = p.vault.spin if vaulting else p.motion.twist
 	var acro = 1-p.motion.handstand/0.72 if p.motion.handstand>0 else 0
 	if acro>0:
@@ -446,6 +452,12 @@ func _physics_process(dt):
 				var loading = clampf(p.grip.loads[i] / p.cfg.gravity, 0.0, 2.4)
 				a += (b - a).normalized() * loading * 0.024
 			a += (b - a).limit_length(0.86) * 0.07
+		if p.posture>=2 and not hanging:
+			var phase = feet.clock*clampf(speed*5,0,9)+PI*(i%2+int(not arm))
+			var gait = clampf(speed,0,1)
+			var offset = -0.58 if arm else (0.29 if p.posture==2 else 0.75)
+			b = p.position+heading*Vector3(side*0.255,0.095+maxf(0,sin(phase))*gait*0.13,offset+cos(phase)*gait*0.27)
+			pole = heading*Vector3(side*0.64,-0.3,0.5 if arm else -0.6)
 		if acro>0:
 			var extension = basis*Vector3(side*0.34,0.78 if arm else -0.78,0)
 			b = b.lerp(a+extension,smoothstep(0,0.18,acro)*(1-smoothstep(0.82,1,acro)))
@@ -466,6 +478,10 @@ func _physics_process(dt):
 			b = b.lerp(center + chest * Vector3(side * 0.25, 0.44, -0.32), clampf(p.tumble * 3, 0, 1))
 		if shoulder_roll > 0:
 			b = b.lerp(center + chest * Vector3(side * 0.19, 0.32 if arm else -0.23, -0.28), sin(PI * shoulder_roll))
+		if arm and (p.grip.points[i]!=null or vaulting):
+			a += (b-a).normalized()*smoothstep(0.63,0.96,a.distance_to(b))*0.065
+		if not arm and feet.placement[i-2]==2 and hanging:
+			pole += heading.x*side*0.58
 		body.target(i, a, b, pole)
 	body.step(p, dt)
 	var x = body.pos
@@ -473,6 +489,7 @@ func _physics_process(dt):
 	lower = physical_frame(x[12] - x[9], lower.y, lower)
 	var neck = physical_frame(basis.x, x[2] - x[1], basis)
 	align(suit.jacket, x[0], x[1], basis.z)
+	suit.animate(p,dt,body.spine)
 	suit.kit.rotation.x = clampf(angular.x * 0.03 + kit_swing.x, -0.32, 0.32)
 	suit.kit.rotation.z = clampf(angular.z * 0.03 + kit_swing.y, -0.28, 0.28)
 	for strap in suit.straps:
@@ -494,7 +511,7 @@ func _physics_process(dt):
 		if i < 2:
 			orientation = physical_frame(basis.x, x[k + 1] - x[k + 2], basis)
 		elif feet.wall[i - 2] != null:
-			orientation = heading * Basis(Vector3.RIGHT, 0.55)
+			orientation = heading * Basis(Vector3.RIGHT, [0.55,-0.68,1.08][feet.placement[i-2]])
 		if i >= 2 and feet.grounded:
 			orientation = (
 				physical_frame(heading.x, feet.normals[i - 2], heading)

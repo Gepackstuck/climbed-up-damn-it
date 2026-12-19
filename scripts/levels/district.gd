@@ -39,6 +39,44 @@ var plate
 var door
 var base_props = 0
 var dynamic_start = 0
+var lab = preload("res://scripts/levels/materials_lab.gd").new()
+var batched = 0
+
+
+func batch(first):
+	var groups = {}
+	for j in range(first,c.get_child_count()):
+		var n = c.get_child(j)
+		if not n is MeshInstance3D or n.get_child_count():
+			continue
+		var m = n.mesh
+		var key
+		if m is CylinderMesh:
+			key = [m.height,m.top_radius,m.bottom_radius,m.radial_segments,n.material_override]
+		elif m is BoxMesh:
+			key = [m.size,n.material_override]
+		else:
+			continue
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(n)
+	for group in groups.values():
+		if group.size()<4:
+			continue
+		var batch_node = MultiMeshInstance3D.new()
+		var mesh = MultiMesh.new()
+		mesh.transform_format = MultiMesh.TRANSFORM_3D
+		mesh.mesh = group[0].mesh
+		mesh.instance_count = group.size()
+		batch_node.multimesh = mesh
+		batch_node.material_override = group[0].material_override
+		batch_node.visibility_range_end = 160
+		batch_node.visibility_range_end_margin = 8
+		c.add_child(batch_node)
+		for j in group.size():
+			mesh.set_instance_transform(j,group[j].transform)
+			group[j].free()
+		batched += group.size()-1
 
 
 static func start(i):
@@ -79,6 +117,7 @@ func build(course):
 		foliage.append(leaves)
 	var first = c.get_child_count()
 	for i in NAMES.size():
+		var sector_first = c.get_child_count()
 		var a = start(i) - Vector3.UP*0.06
 		var tint = [SEA,BRICK,"386b99","956036","557659"][i%5]
 		var mid = a + Vector3.FORWARD*34
@@ -113,6 +152,7 @@ func build(course):
 				G.box(c,pos+Vector3.UP*6.35,Vector3(1.85,0.12,0.12),GOLD).rotation.y = flag.rotation.y
 		for k in 11:
 			G.box(c,a+Vector3(28,0.015,10-k*8),Vector3(0.16,0.03,4),LIGHT)
+		batch(sector_first)
 		streets(mid,i)
 		build_zone(i,a,mid)
 	for j in 30:
@@ -257,6 +297,8 @@ func build_zone(i,a,m):
 					c.parkour_vault(b+Vector3.UP*0.8,Vector3(4,0.8,0.6),GOLD,"kong","KONG")
 			c.sign_at(a+Vector3(0,3,-74),"ФИНИШ",0.75)
 		12,17:
+			if i==17:
+				lab.build(self,m+Vector3.BACK*2)
 			for j in KINDS.size():
 				spawn(a+Vector3((j%7-3)*5,1,-9-floori(j/7.0)*9),j)
 			for j in 6:
@@ -368,7 +410,7 @@ func spawn(at,k):
 func advance(clock,dt,players):
 	if not built:
 		return
-	burden(players)
+	burden(players,dt)
 	var load = 0.0
 	for j in range(base_props,c.props.size()):
 		var obj = c.props[j]
@@ -495,11 +537,14 @@ func swing_step(b,home,players,dt,platform):
 		b.position = home + Vector3.UP*10 - b.basis.y*10
 
 
-func burden(players):
+func burden(players,dt):
 	var loads = {}
 	for p in players:
 		for grip in p.grip.surfaces:
-			if grip and grip.has_meta("fragile"):
+			if grip and grip.has_meta("material_id"):
+				var cell = grip.get_meta("fragile")
+				loads[cell] = loads.get(cell,0.0)+p.cfg.body_mass/p.grip.count()
+			elif grip and grip.has_meta("fragile"):
 				var id = grip.get_meta("fragile")
 				if c.break_times[id]<0:
 					c.break_times[id] = c.clock
@@ -509,6 +554,9 @@ func burden(players):
 			if support.has_meta("capacity") and hit.get_normal().y>0.6:
 				var id = support.get_meta("fragile")
 				loads[id] = loads.get(id,0.0)+p.cfg.body_mass+(p.held.mass if p.held else 0)
+	lab.advance(c,loads,dt)
 	for id in loads:
+		if lab.damage.has(id):
+			continue
 		if loads[id]>c.supports[id][0].get_meta("capacity") and c.break_times[id]<0:
 			c.break_times[id] = c.clock-0.96

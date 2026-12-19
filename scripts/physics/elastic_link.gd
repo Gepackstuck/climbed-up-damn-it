@@ -1,15 +1,14 @@
 extends Node3D
 const G = preload("res://scripts/geo.gd")
 const C = preload("res://scripts/player/controls.gd")
-var segments = []
+var cable = preload("res://scripts/physics/rope.gd").new()
 var tension := 0.0
 var blend := 0.0
 var rescue := -1
 
 
 func _ready():
-	for i in 12:
-		segments.append(G.tube(self, Vector3.ZERO, 0.033, 1, "f7db62", 0.033, 6))
+	add_child(cable)
 
 
 func solve(players, inputs, dt):
@@ -41,6 +40,8 @@ func solve(players, inputs, dt):
 			if buttons & C.PUSH and length < 2.1:
 				players[1 - i].force += Vector3.UP * 40 + axis * (1 - 2 * i) * 24
 			break
+	cable.rest = rest
+	length = cable.integrate(a.position+Vector3.UP,b.position+Vector3.UP,dt)
 	var extension = maxf(0, length - rest)
 	var relative = (b.velocity - a.velocity).dot(axis)
 	var force = 0.0
@@ -58,18 +59,11 @@ func solve(players, inputs, dt):
 			* blend
 		)
 	tension = force / cfg.max_force
-	a.force += axis * force * (0.12 if rescue == 0 else 1.0)
-	b.force -= axis * force * (0.12 if rescue == 1 else 1.0)
+	a.force += cable.route[0].direction_to(cable.route[1]) * force * (0.12 if rescue == 0 else 1.0)
+	b.force += cable.route[-1].direction_to(cable.route[-2]) * force * (0.12 if rescue == 1 else 1.0)
 
 
 func draw_link(a, b):
-	var start = a.position + Vector3.UP
-	var end = b.position + Vector3.UP
-	var sag = clampf((a.cfg.slack - start.distance_to(end)) * 0.25, 0, 0.88)
-	var last = start
-	for i in segments.size():
-		var t = float(i + 1) / segments.size()
-		var pt = start.lerp(end, t) - Vector3.UP * 4 * t * (1 - t) * sag
-		G.span(segments[i], last, pt)
-		segments[i].material_override = G.mat("ff4930" if tension > 0.42 else "ffda55")
-		last = pt
+	if not multiplayer.is_server():
+		cable.integrate(a.position+Vector3.UP,b.position+Vector3.UP,get_physics_process_delta_time())
+	cable.draw(tension)

@@ -26,6 +26,7 @@ var climb_to = [Vector3.ZERO, Vector3.ZERO]
 var climb_next_surface = [null, null]
 var climb_next_offset = [Vector3.ZERO, Vector3.ZERO]
 var climb_timing = [0.0, 0.0]
+var placement = [0,0]
 var manual_time = [0.0,0.0]
 var climb_weight := 0.0
 
@@ -60,7 +61,7 @@ func update(p, heading, dt):
 		p.is_on_floor()
 		and p.state in ["idle", "run"]
 		and p.motion.slide_time <= 0
-		and not p.step_active and p.motion.handstand<=0
+		and p.posture<2 and not p.step_active and p.motion.handstand<=0
 	)
 	var pivoting = active and speed <= 0.24 and absf(p.motion.yaw_speed) > 1.1
 	var moving = active and (speed > 0.24 or pivoting)
@@ -188,15 +189,18 @@ func foothold(p, i, hip, heading, dt):
 	var n = p.grip.normal
 	var side = i * 2 - 1
 	manual_time[i] = maxf(0,manual_time[i]-dt)
+	if manual_time[i]<=0:
+		placement[i] = 0
 	if p.pressed & (C.FOOT_L << i) and climb_timing[i]<=0:
 		var y = clampf(p.aim*0.72-0.25,-0.68,0.35)
 		if p.buttons & C.TUCK:
 			y = 0.31
 		var manual = wall_probe(p,hip,heading,side*1.75,y,n)
 		if manual:
-			manual_time[i] = 1.15
+			placement[i] = 2 if p.buttons & C.TUCK else (1 if p.buttons & C.PUSH else 0)
+			manual_time[i] = 1.65 if placement[i] else 1.15
 			climb_from[i] = wall[i] if wall[i]!=null else hip-Vector3.UP*0.6
-			climb_to[i] = manual.position+manual.normal*0.125
+			climb_to[i] = manual.position+manual.normal*[0.125,0.09,0.19][placement[i]]
 			climb_next_surface[i] = manual.collider
 			climb_next_offset[i] = manual.collider.to_local(climb_to[i])
 			climb_timing[i] = 0.26

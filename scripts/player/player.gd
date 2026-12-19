@@ -2,6 +2,7 @@ extends CharacterBody3D
 
 const C = preload("res://scripts/player/controls.gd")
 var cfg = preload("res://resources/balance.tres").duplicate()
+var posture = 0
 var swimming = false
 var hand_mode = 0
 var hold_offset = Vector3.ZERO
@@ -43,7 +44,7 @@ var buttons := 0
 
 func _ready():
 	# Each player owns a capsule so crouching never changes another instance.
-	headroom.shape = $Hull.shape
+	headroom.shape = $Hull.shape.duplicate()
 	headroom.collision_mask = collision_mask
 	headroom.exclude = [get_rid()]
 	$Hull.shape = $Hull.shape.duplicate()
@@ -51,20 +52,32 @@ func _ready():
 
 func adjust_height(dt):
 	var height = $Hull.shape.height
-	var low = motion.slide_time > 0 or (tumble > 0.2 and is_on_floor())
+	var low = posture>0 or motion.slide_time > 0 or (tumble > 0.2 and is_on_floor())
 	if not low and height >= 1.76 - 0.0001:
-		return
-	if not low:
+		headroom.shape.height = 1.76
 		headroom.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 0.895)
 		if get_world_3d().direct_space_state.intersect_shape(headroom, 1):
 			motion.slide_time = dt * 2
 			low = true
-	height = move_toward(height, 1.10 if low else 1.76, dt * 5.2)
+		else:
+			return
+	var target_height = [1.76,1.14,0.94,0.70][posture] if posture else (1.10 if low else 1.76)
+	if target_height>height:
+		var probe = headroom
+		probe.shape.height = target_height
+		probe.transform = Transform3D(Basis.IDENTITY,position+Vector3.UP*(target_height*0.5+0.012))
+		probe.exclude = [get_rid()]
+		probe.collision_mask = collision_mask
+		if get_world_3d().direct_space_state.intersect_shape(probe,1):
+			target_height = height
+			posture = 3 if height<0.9 else (2 if height<1.06 else 1)
+	height = move_toward(height,target_height,dt*5.2)
 	$Hull.shape.height = height
 	$Hull.position.y = height * 0.5
 
 
 func respawn(at):
+	posture = 0
 	$Hull.shape.height = 1.76
 	$Hull.position.y = 0.88
 	position = at
@@ -189,6 +202,12 @@ func fall(duration):
 
 func step(dt, input):
 	buttons = input[2]
+	posture = 0
+	if is_on_floor() and not (grip.count() or held or vault.active or tumble>0):
+		if buttons & C.CRAWL:
+			posture = 2 if buttons & C.PULL else 3
+		elif buttons & C.LOW:
+			posture = 1
 	aim = input[3] if input.size() > 3 else 0.0
 	pressed = buttons & ~previous
 	previous = buttons
@@ -236,7 +255,7 @@ func step(dt, input):
 		if not vault.active:
 			motion.update(self, dt, input[0], buttons, pressed, forward)
 	if vault.active:
-		vault.update(self, dt)
+		vault.update(self, dt, input[0])
 		force = Vector3.ZERO
 		step_cooldown = maxf(0.0, step_cooldown - dt)
 		step_lag = step_lag.lerp(Vector3.ZERO, 1 - exp(-dt * 13.0))

@@ -18,6 +18,42 @@ var ends = []
 var shoulders = []
 var joints = []
 var kit = Node3D.new()
+var eyes = []
+var gear = []
+var hair = []
+var tinted = []
+var shell = ShaderMaterial.new()
+var wetness = 0.0
+var dirt = 0.0
+var blink = 0.0
+var base_color
+
+
+func customize(config):
+	var dye = [base_color,"198272","4266bd","b93a56","e3a72d"][config.get_value("options","dye",0)]
+	shell.set_shader_parameter("dye",Color(dye))
+	shell.set_shader_parameter("width",[1.0,0.94,1.08][config.get_value("options","cut",0)])
+	for m in tinted:
+		m.material_override = G.mat(dye)
+	var helmet = config.get_value("options","helmet",true)
+	for m in gear:
+		m.visible = helmet
+	for m in hair:
+		m.visible = not helmet
+	kit.visible = config.get_value("options","pack",true)
+
+
+func animate(p,dt,back):
+	blink = fmod(blink+dt,3.8)
+	for eye in eyes:
+		eye.scale.y = maxf(0.06,minf(1,absf(blink-3.68)*15))
+	wetness = 1.0 if p.swimming else maxf(0,wetness-dt*0.037)
+	dirt = clampf(dirt+dt*(-1.5 if p.swimming else (0.32 if p.posture==3 or p.tumble>0 else 0.0)),0,1)
+	shell.set_shader_parameter("water",wetness)
+	shell.set_shader_parameter("dust",dirt)
+	for i in 2:
+		var offset = jacket.to_local(back[i])
+		shell.set_shader_parameter("lumbar" if not i else "thoracic",Vector3(offset.x,0,offset.z).limit_length(0.072))
 
 
 # Tailored cross-sections, specified as [height, half width, depth, back offset].
@@ -122,6 +158,10 @@ func build(parent, color):
 	for x in [-0.078, 0.078]:
 		G.box(kit, Vector3(x, 0.189, 0.015), Vector3(0.026, 0.117, 0.162), INK)
 	face(color)
+	base_color = color
+	shell.shader = preload("res://scripts/player/shell.gdshader")
+	shell.set_shader_parameter("dye",Color(color))
+	jacket.get_child(0).material_override = shell
 	for i in 4:
 		var arm = i < 2
 		if arm:
@@ -194,6 +234,9 @@ func build(parent, color):
 					Vector3(0.11, 0.014, 0.017),
 					GOLD
 				)
+	for m in parent.find_children("*","MeshInstance3D",true,false):
+		if m.material_override==G.mat(color) and m!=jacket.get_child(0):
+			tinted.append(m)
 
 
 func face(color):
@@ -213,12 +256,23 @@ func face(color):
 	G.box(head, Vector3(0, -0.091, -0.13), Vector3(0.059, 0.01, 0.012), "562e27")
 	for s in [-1, 1]:
 		G.ball(head, Vector3(s * 0.126, -0.03, 0), Vector3(0.051, 0.09, 0.064), SKIN)
+		var eye = Node3D.new()
+		head.add_child(eye)
+		eyes.append(eye)
+		eye.position = Vector3(s*0.054,0.012,-0.128)
+		G.ball(eye,Vector3.ZERO,Vector3(0.052,0.028,0.02),CREAM)
+		G.ball(eye,Vector3(0,0,-0.01),Vector3(0.02,0.025,0.012),INK)
+		G.box(head,eye.position+Vector3.UP*0.03,Vector3(0.059,0.012,0.014),LEATHER)
+		var first = head.get_child_count()
 		G.rod(
 			head, Vector3(s * 0.135, 0.074, -0.05), Vector3(s * 0.087, -0.109, -0.052), 0.014, INK
 		)
 		G.ball(head, Vector3(s * 0.064, 0.019, -0.13), Vector3(0.157, 0.102, 0.087), INK)
 		G.ball(head, Vector3(s * 0.064, 0.024, -0.14), Vector3(0.134, 0.076, 0.084), "186178")
 		G.box(head, Vector3(s * 0.057, 0.041, -0.18), Vector3(0.056, 0.011, 0.008), "8edbdf")
+		for j in range(first,head.get_child_count()):
+			gear.append(head.get_child(j))
+	var helmet_start = head.get_child_count()
 	panels(
 		head,
 		[
@@ -236,3 +290,10 @@ func face(color):
 		G.ball(head, Vector3(s * 0.135, 0.15, 0), Vector3(0.027, 0.039, 0.129), INK)
 	G.box(head, Vector3(0, 0.086, -0.189), Vector3(0.105, 0.07, 0.053), INK)
 	G.box(head, Vector3(0, 0.086, -0.219), Vector3(0.07, 0.04, 0.009), CREAM)
+
+	for j in range(helmet_start,head.get_child_count()):
+		gear.append(head.get_child(j))
+	for i in 8:
+		var tuft = G.ball(head,Vector3((i-3.5)*0.03,0.102+sin(i*0.44)*0.026,-0.014),Vector3(0.083,0.106,0.255),"392922")
+		tuft.hide()
+		hair.append(tuft)

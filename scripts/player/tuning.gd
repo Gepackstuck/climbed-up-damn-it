@@ -2,6 +2,9 @@ extends Resource
 
 @export var walk := 3.0
 @export var run := 6.0
+@export var sprint := 8.5
+@export var hang_recovery := 0.30
+@export var arm_recovery := 0.32
 @export var accel := 18.0
 @export var brake := 16.8
 @export var air_control := 0.42

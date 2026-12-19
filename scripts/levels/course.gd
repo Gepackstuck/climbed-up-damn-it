@@ -323,6 +323,8 @@ func hazards():
 	for i in supports.size():
 		var body = supports[i][0]
 		var age = clock - break_times[i] if break_times[i] >= 0 else -1.0
+		if age < 0 and body.collision_layer and body.position==supports[i][1] and body.rotation.z==0:
+			continue
 		if age > 5.2:
 			break_times[i] = -1.0
 			age = -1.0
@@ -330,7 +332,7 @@ func hazards():
 		if falling and body.collision_layer:
 			cracked.emit(body.position)
 		body.collision_layer = 0 if falling else 1
-		body.visible = age < 2.6
+		body.visible = not falling if body.has_meta("material_id") else age < 2.6
 		var drop = maxf(0, age - 1.25)
 		body.position = supports[i][1] + Vector3.DOWN * 13 * drop * drop
 		body.rotation.z = drop * 1.8 if falling else (sin(age * 44) * 0.039 if age >= 0 else 0.0)

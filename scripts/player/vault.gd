@@ -191,16 +191,33 @@ func try_start(p, buffered, wish, forward):
 	return true
 
 
-func update(p, dt):
+var lateral_speed = 0.0
+var drift = 0.0
+var planted = false
+
+
+func update(p, dt, wish = Vector3.ZERO):
 	if not active:
 		return
+	if progress==0:
+		drift = 0
+		lateral_speed = 0
+		planted = false
+	var side = direction.cross(Vector3.UP)
+	if p.pressed & C.RELEASE or not is_instance_valid(contact) or not contact.collision_layer:
+		active = false
+		retrigger = 0.34
+		p.velocity += p.force*dt
+		return
+	lateral_speed = move_toward(lateral_speed,wish.dot(side)*1.6,dt*7)+p.force.dot(side)*dt
+	drift = clampf(drift+lateral_speed*dt,-0.52,0.52)
 	progress = minf(1.0, progress + dt / maxf(duration, 0.05))
 	var t = progress
 	var pulse = sin(PI * clampf(t, 0.0, 1.0))
 	var travel = t
 	if close_start and t < descent:
 		travel = descent * maxf(0, t - takeoff) / (descent - takeoff)
-	var pos = start.lerp(finish, travel)
+	var pos = start.lerp(finish, travel)+side*drift
 	var crest = top_y + 0.04
 	if t < takeoff:
 		pos.y = lerpf(start.y, crest, sin(PI * 0.5 * t / takeoff))
@@ -215,7 +232,24 @@ func update(p, dt):
 		retrigger = 0.32
 		p.velocity += p.force * dt
 		return
-	p.velocity = direction * speed + Vector3.UP * clampf(vertical, -8.0, 8.0)
+	p.velocity = direction * speed + Vector3.UP * clampf(vertical, -8.0, 8.0)+side*lateral_speed
+	if not planted and t>=takeoff:
+		planted = true
+		var supports = 0
+		for i in 2:
+			var point = hand_points[i]+side*drift
+			var hit = p.grip.ray(p,point+Vector3.UP*0.28,point-Vector3.UP*0.32)
+			if hit and hit.normal.y>0.45:
+				hand_points[i] = hit.position+hit.normal*0.035
+				supports += 1
+				if hit.collider is RigidBody3D:
+					hit.collider.apply_impulse((direction*0.22+Vector3.DOWN)*p.cfg.body_mass*0.75,hit.position-hit.collider.global_position)
+		if not supports:
+			active = false
+			retrigger = 0.35
+			p.velocity *= 0.58
+			p.balance.sink_speed += 1.2
+			return
 	if kind in ["kong","double","dive","pop","pass","gate","turn"]:
 		pose_pitch = -1.15 * pulse
 		pose_roll = 0.0

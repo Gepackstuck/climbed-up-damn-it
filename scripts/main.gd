@@ -21,6 +21,8 @@ var link
 var checkpoint = 0
 const District = preload("res://scripts/levels/district.gd")
 var FIRST = preload("res://scripts/ui/interface.gd").NAMES.size()-District.NAMES.size()
+var rigging = preload("res://scripts/physics/rigging.gd").new()
+var director = preload("res://scripts/ui/director.gd").new()
 var tools_ui = preload("res://scripts/ui/explore.gd").new()
 var practice = false
 var elapsed := 0.0
@@ -103,6 +105,10 @@ func _ready():
 
 
 func options():
+	Engine.max_fps = [0,60,90,120,144][ui.config.get_value("options","fps",0)]
+	get_viewport().scaling_3d_scale = [1.0,0.85,0.70][ui.config.get_value("options","resolution",0)]
+	for p in players:
+		p.get_node("Rig").suit.customize(ui.config)
 	for node in course.get_children():
 		if node is DirectionalLight3D:
 			node.shadow_enabled = ui.config.get_value("options", "shadows", true)
@@ -117,6 +123,7 @@ func add_player():
 	var p = Player.instantiate()
 	add_child(p)
 	p.get_node("Rig").build("ff652b" if players.is_empty() else "16c9b0")
+	p.get_node("Rig").suit.customize(ui.config)
 	players.append(p)
 	p.grip.grabbed.connect(func(_i): audio.play("grip"))
 	p.stumbled.connect(func():
@@ -200,6 +207,8 @@ func select(kind, address):
 		return
 	if continuing:
 		kind = "solo"
+	rigging.clear()
+	director.reset(self)
 	tools_ui.reset(self)
 	for foot in prints:
 		foot.hide()
@@ -250,6 +259,9 @@ func select(kind, address):
 		ui.show_menu(false, "Не удалось открыть соединение • UDP 28480")
 		return
 	course.break_times.fill(-1.0)
+	for id in course.district.lab.damage:
+		course.district.lab.damage[id] = 0.0
+	course.district.lab.previous.clear()
 	players[0].respawn(course.spawn_at(checkpoint))
 	yaw = 0
 	pitch = -0.26
@@ -286,7 +298,7 @@ func persist():
 
 
 func _unhandled_input(e):
-	if tools_ui.handle(self,e):
+	if director.handle(self,e) or rigging.handle(self,e) or tools_ui.handle(self,e):
 		return
 	if e is InputEventKey and e.pressed and e.keycode == KEY_F3:
 		overlay.visible = not overlay.visible
@@ -329,7 +341,9 @@ func _unhandled_input(e):
 func _process(dt):
 	if not ui.hud.visible:
 		return
-	var p = players[local]
+	if director.cinematic(self,dt):
+		return
+	var p = director.target(self)
 	if tools_ui.view(self,p,dt):
 		return
 	audio.effort(dt, p)
@@ -354,7 +368,7 @@ func _process(dt):
 	var origin = p.get_global_transform_interpolated().origin + p.step_lag
 	if p.vault.active:
 		origin.y -= p.vault.center_drop * 0.65
-	var focus = origin + Vector3.UP * (1.23 - view_drop)
+	var focus = origin + Vector3.UP * (1.23 - view_drop - [0,0.38,0.53,0.78][p.posture])
 	if not view_focus_ready or view_focus.distance_to(focus) > 3.5:
 		view_focus = focus
 		view_focus_ready = true
@@ -366,20 +380,27 @@ func _process(dt):
 	var airborne = p.grip.on_bar or p.motion.flight > 0
 	camera.fov = lerpf(camera.fov, (76.0 if airborne else 68.0 + speed_ratio * 5.0) if fx else 68.0, 1 - exp(-dt * 6))
 	view_distance = lerpf(view_distance, (5.25 if airborne else 4.25 + speed_ratio * 0.48) if fx else 4.25, 1 - exp(-dt * 7))
-	var offset = Basis.from_euler(Vector3(view_pitch, yaw, 0)) * Vector3.BACK * view_distance
+	var arm = Vector3.BACK * clampf(view_distance+director.distance-4.25,1.1,11)
+	if director.mode in [2,3]:
+		arm.x = -0.75 if director.mode==2 else 0.75
+	if p.grip.count():
+		arm.z += 0.55
+	var orbit = yaw+PI*0.5 if director.mode==4 else yaw
+	var offset = Basis.from_euler(Vector3(view_pitch, orbit, 0)) * arm
 	# Sweep the lens volume so that corners cannot clip the near plane.
 	boom.transform = Transform3D(Basis.IDENTITY, pivot)
 	boom.motion = offset
 	var travel = get_world_3d().direct_space_state.cast_motion(boom)
-	var limit = maxf(0.16, view_distance * travel[0])
+	var limit = maxf(0.16, offset.length() * travel[0])
 	clear_distance = minf(limit, lerpf(clear_distance, limit, 1 - exp(-dt * 9)))
 	view_time += dt
 	shake = lerpf(shake, 0.0, 1 - exp(-dt * 8.5))
 	view_roll = lerpf(view_roll, clampf(-p.motion.yaw_speed * 0.011, -0.045, 0.045), 1 - exp(-dt * 8))
 	var tremor = Vector3(sin(view_time * 61.0), cos(view_time * 47.0), 0) * (shake if fx else 0)
 	camera.position = pivot + offset.normalized() * clear_distance + tremor * 0.55
-	camera.rotation = Vector3(view_pitch + tremor.y * 0.9, yaw + tremor.x * 0.45, view_roll if fx else 0.0)
-	ui.update(p, checkpoint, mode, link != null, won, dt, elapsed, practice)
+	camera.rotation = Vector3(view_pitch + tremor.y * 0.9, orbit + tremor.x * 0.45, view_roll if fx else 0.0)
+	director.eyes(self,p)
+	ui.update(players[local], checkpoint, mode, link != null, won, dt, elapsed, practice)
 
 
 func receive(frame):
@@ -448,6 +469,7 @@ func predict(dt, input):
 	other.motion.twist = state[21]
 	other.motion.handstand = state[22]
 	other.motion.cart_side = state[23]
+	other.posture = state[24] if state.size() > 24 else 0
 	other.tumble = state[7]
 	course.clock = lerpf(course.clock, target[3], 0.12)
 	for i in session.prop_frames:
@@ -465,6 +487,8 @@ func predict(dt, input):
 
 func simulate(dt, input):
 	var inputs = [input]
+	if mode=="solo" and checkpoint>=FIRST:
+		rigging.tick(self,players[0],dt)
 	if link:
 		inputs.append(session.consume(dt))
 		link.solve(players, inputs, dt)
@@ -479,6 +503,7 @@ func simulate(dt, input):
 		items.update(p, course)
 		if p.position.y < (-9 if checkpoint >= FIRST else course.spawn_at(checkpoint).y - 10) or p.pressed & C.RESET:
 			items.release(p)
+			rigging.clear()
 			if checkpoint >= course.spawns.size():
 				elapsed = 0
 			var at = course.spawn_at(checkpoint) + Vector3.RIGHT * i
@@ -543,6 +568,8 @@ func _physics_process(dt):
 	tick += 1
 	if mode == "" or (mode == "solo" and not ui.hud.visible):
 		return
+	if director.photo or director.playback:
+		return
 	if tools_ui.frozen:
 		for actor in players:
 			actor.get_node("Rig").set_physics_process(tools_ui.single_step)
@@ -572,6 +599,7 @@ func _physics_process(dt):
 		predict(dt, input)
 	else:
 		simulate(dt, input)
+	director.capture(self,dt)
 	var sim_end = Time.get_ticks_usec()
 	if link:
 		link.draw_link(players[0], players[1])

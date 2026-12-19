@@ -136,6 +136,7 @@ func travel(game,index):
 		game.ui.notify("Переезд выбирает хост")
 		return
 	close(game)
+	game.rigging.clear()
 	marker = null
 	spot.hide()
 	flying = false

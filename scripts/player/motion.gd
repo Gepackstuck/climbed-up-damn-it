@@ -118,7 +118,7 @@ func update(p, dt, wish, buttons, pressed, forward):
 		return
 	if holding:
 		return
-	if p.vault.try_start(p, buffer > 0, wish, forward):
+	if not p.posture and p.vault.try_start(p, buffer > 0, wish, forward):
 		buffer = 0
 		coyote = 0
 		return
@@ -135,6 +135,12 @@ func update(p, dt, wish, buttons, pressed, forward):
 	var v = p.velocity.slide(Vector3.UP)
 	var grounded = p.is_on_floor()
 	var speed = cfg.walk if buttons & C.WALK else cfg.run
+	if p.posture:
+		speed = [0,2.1,1.8,1.05][p.posture]
+		buffer = 0
+		slide_time = 0
+	elif grounded and buttons & C.PULL and not buttons & (C.LEFT | C.RIGHT | C.WALK) and not p.held:
+		speed = cfg.sprint if wish.dot(forward)>0.55 else cfg.run
 	var load_ratio = cfg.body_mass / (cfg.body_mass + (p.held.mass if p.held else 0.0))
 	var traction = TRACTION.get(surface, 1.0)
 	if grounded and surface in ["snow", "gravel"]:
@@ -176,7 +182,9 @@ func update(p, dt, wish, buttons, pressed, forward):
 				steering = 0.65 if flight > 0 or v.length() < 3.8 else 0.56
 			v = v.move_toward(target, dt * rate * steering)
 	var heading = forward if buttons & (C.LEFT | C.RIGHT) else wish
-	if not buttons & (C.LEFT | C.RIGHT) and v.length() > 1:
+	if p.posture or buttons & C.WALK:
+		heading = forward
+	elif not buttons & (C.LEFT | C.RIGHT) and v.length() > 1:
 		heading = v.normalized() + wish * 0.65
 	if heading.length() > 0.1:
 		var angle = angle_difference(p.facing, atan2(-heading.x, -heading.z))

@@ -13,6 +13,8 @@ const WALK = 512
 const RELEASE = 1024
 const FOOT_L = 2048
 const FOOT_R = 4096
+const LOW = 8192
+const CRAWL = 16384
 const ACTIONS = {
 	"up": [KEY_W, JOY_AXIS_LEFT_Y, -1],
 	"down": [KEY_S, JOY_AXIS_LEFT_Y, 1],
@@ -35,10 +37,12 @@ const ACTIONS = {
 	"release": [KEY_Z, JOY_BUTTON_Y],
 	"menu": [KEY_ESCAPE, JOY_BUTTON_START],
 	"foot_l": [KEY_Q, JOY_BUTTON_DPAD_LEFT],
-	"foot_r": [KEY_E, JOY_BUTTON_DPAD_RIGHT]
+	"foot_r": [KEY_E, JOY_BUTTON_DPAD_RIGHT],
+	"low": [KEY_X, JOY_BUTTON_RIGHT_STICK],
+	"crawl": [KEY_B, JOY_BUTTON_DPAD_DOWN]
 }
 const BUTTONS = [
-	"jump", "lh", "rh", "pull", "push", "tuck", "use", "throw", "reset", "walk", "release", "foot_l", "foot_r"
+	"jump", "lh", "rh", "pull", "push", "tuck", "use", "throw", "reset", "walk", "release", "foot_l", "foot_r", "low", "crawl"
 ]
 
 

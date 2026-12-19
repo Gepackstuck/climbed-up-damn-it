@@ -90,7 +90,7 @@ func control(seq: int, move: Vector3, yaw: float, bits: int, pitch: float, jump_
 		return
 	if not is_finite(pitch) or absf(pitch) > 1.3:
 		return
-	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 8191:
+	if not move.is_finite() or not is_finite(yaw) or absf(yaw) > 1000 or bits < 0 or bits > 32767:
 		return
 	if jump_seq > ack and jump_seq <= seq and seq - jump_seq <= 6:
 		edges |= C.JUMP
@@ -133,7 +133,7 @@ func publish(players, course, link, checkpoint, won, elapsed):
 				p.balance.sway,
 				p.motion.roll_time,
 				p.vault.snapshot(),
-				p.buttons, p.motion.bank, p.motion.twist, p.motion.handstand, p.motion.cart_side
+				p.buttons, p.motion.bank, p.motion.twist, p.motion.handstand, p.motion.cart_side, p.posture
 			]
 		)
 	# Keep rigid body batches below the transport MTU, independent from player snapshots.

@@ -27,7 +27,7 @@ const CAPTIONS = [
 	"К флагу",
 	"Шаг",
 	"Отпустить",
-	"Меню", "Левая нога / поворот", "Правая нога / поворот"
+	"Меню", "Левая нога / поворот", "Правая нога / поворот", "Присесть", "Ползти"
 ]
 signal selected(mode, addr)
 signal changed
@@ -264,6 +264,22 @@ func build_settings():
 			b.set_meta("key", key)
 			b.set_meta("index", i)
 			b.add_to_group("bindings")
+	for row in [["dye","Куртка",["Командная","Хвойная","Синяя","Вишнёвая","Медовая"]],["cut","Крой",["Обычный","Узкий","Широкий"]],["resolution","Масштаб 3D",["100%","85%","70%"]],["fps","Частота кадров",["Без лимита","60","90","120","144"]]]:
+		label(grid,row[1],17)
+		var picker = OptionButton.new()
+		grid.add_child(picker)
+		for title in row[2]:
+			picker.add_item(title)
+		picker.select(config.get_value("options",row[0],0))
+		picker.item_selected.connect(toggle.bind(row[0]))
+		grid.add_child(Control.new())
+	label(grid,"Экипировка",17)
+	for part in [["helmet","Шлем и очки"],["pack","Рюкзак"]]:
+		var part_box = CheckBox.new()
+		part_box.text = part[1]
+		part_box.button_pressed = config.get_value("options",part[0],true)
+		part_box.toggled.connect(toggle.bind(part[0]))
+		grid.add_child(part_box)
 	var opts = HBoxContainer.new()
 	col.add_child(opts)
 	for pair in [["shadows", "Тени"], ["msaa", "Сглаживание"], ["sound", "Звук"], ["motion", "Камера FX"]]:
@@ -490,7 +506,9 @@ func update(p, checkpoint, mode, linked, won, dt, elapsed, practice):
 		)
 	elif p.motion.flight > 0 or (p.state == "air" and absf(p.roll) > 0.26):
 		msg = "%s   Сальто   /   Отпустите до приземления, чтобы выпрямиться" % keys.tuck
-	if p.grip.stamina < 0.24 and p.grip.count() and not p.grip.on_bar:
+	if p.grip.resting and p.grip.stamina < 1:
+		msg = "Восстановление   %d%%    /    Shift — продолжить подъём" % roundi(p.grip.stamina*100)
+	elif p.grip.stamina < 0.24 and p.grip.count() and not p.grip.on_bar:
 		msg = "Хват слабеет   /   Повисните на двух руках без подтягивания"
 	if linked and not p.grip.count():
 		msg += "     /     %s + %s   Спасти" % [keys.use, keys.pull]
